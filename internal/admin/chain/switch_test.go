@@ -111,3 +111,23 @@ func TestListAndPlannerSwitch(t *testing.T) {
 		}
 	}
 }
+
+// An agent's directory the caller cannot read (agent-admin chains as a
+// person): an error, never a list without its agents.
+func TestListUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every directory")
+	}
+	a, _ := withChains(t)
+	if err := Create(a, "web", Options{NoPlanner: true}); err != nil {
+		t.Fatal(err)
+	}
+	dir := a.AgentDir("web-fix")
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o750) })
+	if l, err := List(a); err == nil {
+		t.Fatalf("an unreadable agent directory: %+v, no error", l)
+	}
+}

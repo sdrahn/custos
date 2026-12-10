@@ -1,12 +1,15 @@
 package chain
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 
 	"github.com/sdrahn/custos/internal/admin"
 	"github.com/sdrahn/custos/internal/admin/templates"
+	"github.com/sdrahn/custos/internal/config"
 )
 
 // Chain is a chain as agent-admin chains shows it (CONTRACT.md §14a,
@@ -21,10 +24,27 @@ type Chain struct {
 }
 
 // List is the host's chains, by name, from the agents' recorded places.
+//
+// It fails where it cannot read an agent's directory (they are root's,
+// 0750), rather than leave the agent out: run as a person, it then says
+// so, and the caller asks as root (Cockpit does, through its root
+// bridge).
 func List(a *admin.Admin) (map[string]*Chain, error) {
-	names, err := a.List()
-	if err != nil {
+	entries, err := os.ReadDir(a.Path(config.ConfigRoot))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() || !config.ValidName(e.Name()) {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(a.AgentDir(e.Name()), "agent.yaml")); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		names = append(names, e.Name())
 	}
 	sort.Strings(names)
 	out := map[string]*Chain{}
