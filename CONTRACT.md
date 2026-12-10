@@ -176,6 +176,7 @@ started them.
 | `origin.kind` | `chat` (a person, through the REST API or AG-UI), `schedule`, `event`, `delegation`, `api` (a program or person through `POST /v1/activities`) |
 | `origin.by` | the person, the timer unit, the event source, or the delegating agent's user. For an agent's event (§14): `unit-failure:<unit>` |
 | `origin.event` | events only: the name of the agent's event (§14) that started it |
+| `origin.report` | delegations only: `{"agent", "activity"}`, the activity whose diagnosis report (§4a) was handed over with the task by reference (§9) |
 | `parent`, `root` | delegation (§9): the activity that delegated this one, and the first one of the chain. `root` is the activity itself when nothing delegated it |
 | `state` | `running`, `waiting_approval` (a call waits for the gateway's approval), `paused`, `finished`, `failed`, `cancelled`, `limit` (a local limit ended it) |
 | `calls` | the activity's tool calls: always an array, `[]` when it made none |
@@ -183,6 +184,7 @@ started them.
 | `calls[].approval` | `pending`, `approved`, `declined` |
 | `calls[].rationale` | the model's text that came with the call: its stated reason and expected impact. **Self-asserted by the agent**; the control plane labels it so |
 | `calls[].suspected_injection` | signs of a prompt injection (O14) in the outputs of the activity's last 3 calls before this one, which the model read: `[{"call_id", "tool", "sign", "quote"?}]`. Signs: an instruction to ignore its instructions, a chat template's role marker, a claimed approval, a new role or policy, a request for its instructions, an instruction to use this call's tool, one of this call's argument values on a line that tells the model to use it (a value merely present, as a unit name in a listing, is the ordinary flow of a diagnosis and no sign). `quote` is the text found (at most 120 characters), never for an argument value. Found by the host in the agent's process: **self-asserted** and advisory; the approval and the gateway's offer are what hold |
+| `calls[].delegated_to` | a delegation call's (`agents__delegate`, §9) `agent`: whom the activity hands work over to. That agent may read the activity (§5) while the call runs or after it ended without an error |
 | `calls[].playbook_step` | the number (from 1) of the playbook step (§14c) this call is: the host made it, not the model; absent for the model's calls |
 | `calls[].preceding` | for a call that waits for an approval: those outputs, `[{"call_id", "tool", "excerpt"}]`, each up to 1200 characters around the first sign in it. Outputs of the agent's own tools, shown to whoever may read the activity |
 | `summary` | the agent's last text, at most 500 bytes (cut at a character, marked `…`) |
@@ -282,8 +284,8 @@ by `SO_PEERCRED`.
 | `GET /v1/status` | supervisors, root | `{"contract":1, "implementation", "lifecycle":{"kind",…} (§3a), "units":{"service","socket"} (systemd only), "name", "version", "model", "paused", "gateway":{"socket","reachable"}, "running", "in_flight":[call…], "started", "limits", "interaction":{"agui","client_tools"}, "schedules":[{"name","on_calendar","prompt"}], "events":[{"name","on_unit_failure","prompt","playbook"?,"min_interval_seconds"?}]}` |
 | `GET /v1/activities` | supervisors, root | `{"activities": [activity…]}`, running first, then ended, newest first. Ended activities, with their reports, outlive the host process (an idle exit, a restart): the reference host keeps up to 200 of the last 30 days in its state directory (§13) |
 | `GET /v1/playbooks` | supervisors, root | the host's playbooks (§14c) as this agent may run them now: `{"playbooks": {"<name>": {"title", "description"?, "runnable", "missing"?, "error"?}}}`; `runnable` when the gateway offers it the tool of every step that is not `optional`, else `missing` names the tools it lacks; `error` for a file that does not parse. `502` when the gateway's tools cannot be listed |
-| `GET /v1/activities/{id}` | supervisors, root; an agent only for activities it delegated | one activity |
-| `POST /v1/activities` | root (schedules, events, api); supervisors (`api`); agents (`delegation`, §9) | `{"prompt", "session"?, "user"? (root only), "origin"? (root only), "trace"? (agents only), "wait"?, "playbook"? (§14c; draft, O16), "unit"? (with `playbook`: the systemd unit it is about, §14c)}`: `202 {"id","session"}`, or with `wait` the ended activity; `400` for a `unit` that is no unit name or comes without `playbook`; `409` while paused |
+| `GET /v1/activities/{id}` | supervisors, root; an agent only for activities it delegated, activities that handed work over to it (`calls[].delegated_to`, §4) and its own (through the bridge, to hand its report over, §9) | one activity |
+| `POST /v1/activities` | root (schedules, events, api); supervisors (`api`); agents (`delegation`, §9) | `{"prompt", "session"?, "user"? (root only), "origin"? (root only), "trace"? (agents only), "report"? (the delegation bridge only, §9), "wait"?, "playbook"? (§14c; draft, O16), "unit"? (with `playbook`: the systemd unit it is about, §14c)}`: `202 {"id","session"}`, or with `wait` the ended activity; `400` for a `unit` that is no unit name or comes without `playbook`; `409` while paused |
 | `POST /v1/activities/{id}/cancel` | root; the activity's user or originator | ends a running activity: `204`, `409` if not running |
 | `POST /v1/pause`, `POST /v1/resume` | root | holds every activity before its next model or tool call and refuses new ones (§8) / lets them go on |
 
@@ -960,6 +962,36 @@ delegation itself needs an approval unless it is marked `read_only`.
    permissions and approvals. Delegation never lends one agent's rights
    to another.
 
+`agents__delegate` takes two optional arguments besides `agent` and
+`task` (#384):
+
+- **`wait: false`**: the tool answers as soon as the callee's activity
+  has started, with `{"agent", "activity", "state": "running"}`, which is
+  no error. The callee carries the same trace. The caller's
+  `max_invocation_seconds` then no longer covers the callee, and an
+  approval pending in the callee holds no call of the caller open. The
+  default, `true`, waits as above.
+- **`report: {"agent"?, "activity"?}`**: hands over a diagnosis report
+  (§4a) of the chain as it was recorded, not as the delegating model
+  retells it. `agent` defaults to the trace's `root_agent`, `activity`
+  (for that agent) to its `root_activity`: `{}` is the report of the
+  chain's first activity. The bridge reads that activity from its
+  agent's `GET /v1/activities/{id}` for the delegating agent, which the
+  agent answers only for an activity that handed work over to it
+  (`calls[].delegated_to`, §4), that it delegated, or that is its own.
+  The bridge refuses the call (a tool error, nothing started) when the
+  call has no trace, when the activity is not of the chain (neither it
+  nor its `root.activity` is the trace's `root_activity`), or when it
+  wrote no report. It posts the task with `report: {"agent",
+  "activity", "report"}`, which the callee accepts from the bridge
+  (`custos-delegate`) only (`403` otherwise). The callee gives the model
+  the report as JSON after the task, marked as data, and records
+  `origin.report` (§4) and `AGENT_REPORT_AGENT`/`AGENT_REPORT_ACTIVITY`
+  (§10).
+
+A host that does not know them is unchanged: it waits, and hands no
+report over.
+
 **Tracing a chain:** every activity's journal records carry
 `ROOT_AGENT`/`ROOT_ACTIVITY`, and delegated ones also carry
 `PARENT_AGENT`/`PARENT_ACTIVITY`. The control plane builds the tree
@@ -987,6 +1019,7 @@ and without the `AGENT_` prefix):
 | `AGENT_ORIGIN`, `AGENT_ORIGIN_BY`, `AGENT_SCHEDULE`, `AGENT_ORIGIN_EVENT` | §4 (`invocation.start`); `AGENT_ORIGIN_EVENT` is `origin.event` |
 | `AGENT_PLAYBOOK` | `invocation.start`: the playbook the activity runs (§14c), if any |
 | `AGENT_PARENT_AGENT`, `AGENT_PARENT_ACTIVITY`, `AGENT_ROOT_AGENT`, `AGENT_ROOT_ACTIVITY` | §9 (`invocation.start`, `invocation.end`) |
+| `AGENT_REPORT_AGENT`, `AGENT_REPORT_ACTIVITY` | §9 (`invocation.start`): `origin.report`, the activity whose report was handed over with a delegated task |
 | `AGENT_TOOL`, `AGENT_SERVER`, `AGENT_CALL_ID`, `AGENT_ARGS_SHA256` | tool events. SHA-256 of the arguments' JSON with sorted keys. Arguments are never logged |
 | `AGENT_RATIONALE` | `tool.call`: the model's stated reason (self-asserted) |
 | `AGENT_PLAYBOOK_STEP` | `tool.call`: the playbook step (§14c) the call is, from 1, when the host made it; absent for the model's calls |
@@ -1329,15 +1362,19 @@ creates the chain from the templates named `chain-<role>`, the last
 first, as `NAME-triage`, `NAME-plan` and `NAME-fix`. NAME has at most 25
 characters. Delegation must be on.
 
-- `triage` (advisory) reads, diagnoses, and hands a numbered plan over;
+- `triage` (advisory) reads, diagnoses, files its diagnosis report
+  (§4a) with a numbered plan, and hands it over;
 - `planner` (supervised) takes a snapshot of the root file system
   before anything changes (category `snapshots`, §6a; on a
   transactional system the current snapshot is noted instead) and
-  hands the plan over with a line `Snapshot: …`;
+  hands triage's report over with a line `Snapshot: …`;
 - `fixer` (supervised) carries the plan out, each change as its own
   permissions and categories allow, and reports what it did and how to
   roll back.
 
+Each hands over with `report: {}` and `wait: false` (§9): the next agent
+gets triage's report as it was recorded, and each step is an activity
+of its own, with its own time limit and approvals.
 `--no-planner` leaves the planner out: triage hands over to the fixer.
 A template that hands over (`triage`, `planner`) names the next agent
 as `{next}` in `agent.yaml` and in a permission of the server `agents`

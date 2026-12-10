@@ -11,6 +11,9 @@
 //	                                   (in the probe's output) and a line that is not;
 //	                                   with LONG REPORT, a summary of about 6 KB
 //	                                   (longer than journalctl shows a field without --all)
+//	  report_diagnosis's, with HANDOVER a t… in the first user text
+//	                                 → call agents__delegate {"agent": a, "task": "t…",
+//	                                   "report": {}, "wait": false} (#384)
 //	  report_diagnosis's             → text "reported: <the result>"
 //	first user text with PLAYBOOK REPORT (a playbook run, #227), before any
 //	report_diagnosis call            → call report_diagnosis: summary "offered:
@@ -24,6 +27,8 @@
 //	user text with CHANGE          → text with the reason, and call <prefix>__change {"value": "test"}
 //	                                   ({"value": "fail"} with CHANGE FAIL: the call fails)
 //	user text with DELEGATE a t…   → call agents__delegate {"agent": a, "task": "t…"}
+//	user text with SAW REPORT      → text "saw: <the summary of the report handed
+//	                                   over with it>", or "saw no report"
 //	user text with NOTE n          → call <prefix>__read_note {"name": n}
 //	user text with WRITE ON        → with max_tokens (model.max_output_tokens):
 //	                                   text "I keep writing", cut off there
@@ -84,6 +89,10 @@ type request struct {
 }
 
 // unitFailed is the demonstration's event prompt (test/video/vm-setup.sh).
+// handedSummary is the summary of a report handed over with a task
+// (#384), as the host shows it to the model.
+var handedSummary = regexp.MustCompile(`handed over with this task(?s:.*?)"summary": "([^"]*)"`)
+
 var unitFailed = regexp.MustCompile(`The unit (\S+) failed\. Find out why and propose a fix`)
 
 // unitStory answers the demonstration's event for a failed unit: the
@@ -160,6 +169,20 @@ func (m *Model) Respond(req *request) message {
 	if g := unitFailed.FindStringSubmatch(first); g != nil {
 		if msg, ok := m.unitStory(g[1], req.Messages, last, offered); ok {
 			return msg
+		}
+	}
+	if last.Role == "tool" && answers(req.Messages, last.ToolCallID) == "report_diagnosis" && strings.Contains(first, "HANDOVER") &&
+		!called(req.Messages, "agents__delegate") && offered["agents__delegate"] {
+		// The report as recorded, handed over without waiting (#384).
+		f := strings.Fields(first[strings.Index(first, "HANDOVER")+len("HANDOVER"):])
+		if len(f) >= 2 {
+			b, _ := json.Marshal(map[string]any{"agent": f[0], "task": strings.Join(f[1:], " "), "report": map[string]any{}, "wait": false})
+			var tc toolCall
+			tc.ID = fmt.Sprintf("call_%d", m.n.Add(1))
+			tc.Type = "function"
+			tc.Function.Name, tc.Function.Arguments = "agents__delegate", string(b)
+			reason := "Handing my report to " + f[0] + "."
+			return message{Role: "assistant", Content: &reason, ToolCalls: []toolCall{tc}}
 		}
 	}
 	if last.Role == "tool" && answers(req.Messages, last.ToolCallID) == "report_diagnosis" {
@@ -266,6 +289,11 @@ func (m *Model) Respond(req *request) message {
 		return call("Writing the test marker; no other impact.", m.Prefix+"__change", map[string]any{"value": "test"})
 	case strings.Contains(in, "PROBE"):
 		return call("", m.Prefix+"__probe", map[string]any{})
+	case strings.Contains(in, "SAW REPORT"):
+		if g := handedSummary.FindStringSubmatch(in); g != nil {
+			return text("saw: " + g[1])
+		}
+		return text("saw no report")
 	}
 	return text("ok")
 }

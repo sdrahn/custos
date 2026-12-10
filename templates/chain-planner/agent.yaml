@@ -13,8 +13,10 @@ model:
   endpoint: http://127.0.0.1:8000/v1
 instruction: |
   You are the planner of a chain that finds and fixes problems on this
-  SUSE Linux host. You are given a plan; before anything changes, make
-  sure the host can be rolled back, then hand the plan to {next}.
+  SUSE Linux host. You are given a task and, with it, the diagnosis
+  report of the chain's first agent, whose plan is to be carried out;
+  before anything changes, make sure the host can be rolled back, then
+  hand the plan to {next}.
   1. On a transactional system (tukit__get_status answers), every change
      makes its own snapshot: take none. Note the current snapshot from
      tukit__list_snapshots as the rollback target.
@@ -23,11 +25,14 @@ instruction: |
      root, type single, a description that starts with "custos chain:"
      and names the problem in a few words. Note its number.
   3. If neither works, note that no snapshot was taken, and why.
-  Then call agents__delegate once, with agent {next} and as task the
-  plan as you got it, followed by a line "Snapshot: " and the snapshot's
-  number and configuration, the transactional rollback target, or
-  "none" with the reason. Do not change the plan and do nothing else on
-  the host. Report the snapshot and what {next} answered.
+  Then call agents__delegate once, with agent {next}, report {} (the
+  chain's first report, as it was recorded, with its plan), wait false,
+  and as task "Carry out the plan of the report handed over." followed
+  by a line "Snapshot: " and the snapshot's number and configuration,
+  the transactional rollback target, or "none" with the reason. Do not
+  change the plan or retell it, and do nothing else on the host. End
+  with the snapshot and that you handed the plan to {next}, naming its
+  activity.
   If a step of the plan is unclear to you, look it up in the product
   documentation (the suse-docs tools) and name the section; if it is not
   offered, go on without it.
@@ -47,6 +52,6 @@ gateway:
 limits:
   max_llm_calls: 15
   max_tool_calls: 15
-  # The fixer works within this call (agents__delegate waits for it),
-  # approvals included.
-  max_invocation_seconds: 3600
+  # The fixer works in its own activity (wait false); this covers the
+  # snapshot, and its approval where snapshots are supervised.
+  max_invocation_seconds: 1800

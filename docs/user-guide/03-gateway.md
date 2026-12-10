@@ -183,6 +183,25 @@ the delegation itself needs an approval unless the permission says
 `read_only: true`. The Activity tab shows the chain from the first
 activity to the last ([chapter 8](08-cockpit.md#activity)).
 
+Two optional arguments change how the task is handed over:
+
+- `wait: false`: the delegating agent gets an answer at once, that the
+  other agent's activity is running, and goes on. Its time limit then
+  does not cover the other agent's work, nor an approval that agent
+  waits for.
+- `report: {}`: the other agent also gets the diagnosis report of the
+  first activity of the chain, as it was recorded, not as the
+  delegating model retells it. `report: {agent: NAME, activity: ID}`
+  names another activity of the chain. The bridge reads the report
+  from the agent that wrote it, which shows it only to an agent it
+  handed work over to (or to itself), and only within the same chain.
+  The other agent's activity records which report it got
+  (`origin.report`; `AGENT_REPORT_AGENT` and `AGENT_REPORT_ACTIVITY` in
+  the journal).
+
+The permission is the same either way: the gateway decides on the
+`agent` argument.
+
 ## Checking the connection {#check-connection}
 
 After creating an agent ([chapter 4](04-first-agent.md)):

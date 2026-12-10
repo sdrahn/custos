@@ -47,6 +47,9 @@ func (g *Governor) beforeRun(ictx agent.InvocationContext) (*genai.Content, erro
 	if st.Parent != nil {
 		f["PARENT_AGENT"], f["PARENT_ACTIVITY"] = st.Parent.Agent, st.Parent.Activity
 	}
+	if r := st.Origin.Report; r != nil {
+		f["REPORT_AGENT"], f["REPORT_ACTIVITY"] = r.Agent, r.Activity
+	}
 	if paused {
 		if st.Started != nil {
 			st.Started("")

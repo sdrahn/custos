@@ -23,6 +23,9 @@ type ctxKey struct{}
 type Caller struct {
 	UID  int
 	Name string
+	// Bridged: the delegation bridge (DelegateUser) acts for the agent
+	// Name, which it named in HeaderDelegator.
+	Bridged bool
 }
 
 // Root reports whether the caller is root (Cockpit's administrative access).
@@ -107,7 +110,7 @@ func delegated(c Caller, r *http.Request) (Caller, bool) {
 	if !agentName.MatchString(d) {
 		return c, false
 	}
-	return Caller{UID: c.UID, Name: "agent-" + d}, true
+	return Caller{UID: c.UID, Name: "agent-" + d, Bridged: true}, true
 }
 
 // Guard allows only the paths of the contract, and only the caller's own

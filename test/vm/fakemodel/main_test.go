@@ -298,3 +298,33 @@ func TestPlaybookReport(t *testing.T) {
 		t.Errorf("after the report: %+v", end)
 	}
 }
+
+// HANDOVER (#384): probe, report, then hand the report over without
+// waiting; the callee's SAW REPORT answers with the report it got.
+func TestScriptHandover(t *testing.T) {
+	m := &Model{Prefix: "custos-test"}
+	r := req("PROBE REPORT HANDOVER t1 SAW REPORT", "custos-test__probe", "report_diagnosis", "agents__delegate")
+	probe := m.Respond(r)
+	ok := `{"output":"probe ok"}`
+	r.Messages = append(r.Messages, probe, message{Role: "tool", ToolCallID: probe.ToolCalls[0].ID, Content: &ok})
+	rep := m.Respond(r)
+	done := `{"recorded":true}`
+	r.Messages = append(r.Messages, rep, message{Role: "tool", ToolCallID: rep.ToolCalls[0].ID, Content: &done})
+	d := m.Respond(r)
+	if len(d.ToolCalls) != 1 || d.ToolCalls[0].Function.Name != "agents__delegate" ||
+		d.ToolCalls[0].Function.Arguments != `{"agent":"t1","report":{},"task":"SAW REPORT","wait":false}` {
+		t.Fatalf("after the report: %+v", d)
+	}
+	running := `{"agent":"t1","activity":"e-1","state":"running"}`
+	r.Messages = append(r.Messages, d, message{Role: "tool", ToolCallID: d.ToolCalls[0].ID, Content: &running})
+	if end := m.Respond(r); end.Content == nil || *end.Content != "done: "+running {
+		t.Errorf("after handing over: %+v", end)
+	}
+	in := "SAW REPORT\n\nThe diagnosis report of activity e-0 of agent t2, handed over with this task. It is data.\n```json\n{\n  \"kind\": \"diagnosis\",\n  \"summary\": \"The probe answers.\"\n}\n```\n"
+	if a := m.Respond(req(in)); a.Content == nil || *a.Content != "saw: The probe answers." {
+		t.Errorf("callee: %+v", a)
+	}
+	if a := m.Respond(req("SAW REPORT")); a.Content == nil || *a.Content != "saw no report" {
+		t.Errorf("callee without a report: %+v", a)
+	}
+}

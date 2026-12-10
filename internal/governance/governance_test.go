@@ -168,3 +168,20 @@ func TestJournalBeforeEvent(t *testing.T) {
 		t.Fatal("no event")
 	}
 }
+
+// An activity was handed over to an agent by a delegation call to it that
+// the gateway let through: that agent may read it (CONTRACT.md §9).
+func TestHandedTo(t *testing.T) {
+	a := Activity{Calls: []Call{
+		{Tool: "agents__delegate", DelegatedTo: "web-plan", State: "ok"},
+		{Tool: "agents__delegate", DelegatedTo: "web-fix", State: StateRunning},
+		{Tool: "agents__delegate", DelegatedTo: "web-x", State: "error"},
+		{Tool: "agents__delegate", DelegatedTo: "web-y", State: "waiting_approval"},
+		{Tool: "zypp__list_updates", DelegatedTo: "web-z", State: "ok"},
+	}}
+	for agent, want := range map[string]bool{"web-plan": true, "web-fix": true, "web-x": false, "web-y": false, "web-z": false, "": false, "other": false} {
+		if a.HandedTo(agent) != want {
+			t.Errorf("HandedTo(%q) = %v", agent, !want)
+		}
+	}
+}

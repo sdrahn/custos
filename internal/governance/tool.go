@@ -63,6 +63,9 @@ func (g *Governor) beforeTool(tctx agent.ToolContext, t tool.Tool, args map[stri
 		}
 	}
 	c := &Call{Session: tctx.SessionID(), Invocation: tctx.InvocationID(), CallID: tctx.FunctionCallID(), Tool: t.Name(), ArgsSHA256: f["ARGS_SHA256"], Since: g.now(), State: StateRunning, Rationale: g.reasons[tctx.FunctionCallID()], PlaybookStep: g.hostStep[tctx.FunctionCallID()]}
+	if IsDelegation(t.Name()) {
+		c.DelegatedTo, _ = args["agent"].(string)
+	}
 	delete(g.reasons, tctx.FunctionCallID())
 	delete(g.hostStep, tctx.FunctionCallID())
 	f["RATIONALE"] = c.Rationale
@@ -265,3 +268,16 @@ const TraceArg = "_trace"
 // IsDelegation reports whether a gateway tool delegates to another agent
 // (the agents server shipped with Custos, CONTRACT.md §9).
 func IsDelegation(tool string) bool { return tool == "agents__delegate" }
+
+// HandedTo reports whether the activity handed work over to the agent:
+// a delegation call to it that the gateway let through (running, or
+// ended without an error). That agent may read the activity, and pass
+// its report on (§9).
+func (a Activity) HandedTo(agent string) bool {
+	for _, c := range a.Calls {
+		if IsDelegation(c.Tool) && c.DelegatedTo == agent && agent != "" && (c.State == StateRunning || c.State == "ok") {
+			return true
+		}
+	}
+	return false
+}

@@ -1,6 +1,7 @@
 // Package delegate is the "agents" MCP server the gateway runs for
 // agents that delegate (CONTRACT.md §9): one tool, delegate, which
-// starts an activity on another agent and waits for it.
+// starts an activity on another agent and waits for it, or not
+// (wait: false), handing over a diagnosis report by reference (report).
 //
 // The gateway runs it as the system account custos-delegate, whichever
 // agent delegates, and tells it whom it serves (MCP_GATEWAY_PRINCIPAL,
@@ -32,8 +33,20 @@ import (
 type Args struct {
 	Agent string `json:"agent" jsonschema:"the agent to delegate to"`
 	Task  string `json:"task" jsonschema:"what the agent should do, in plain words"`
+	// Report hands over a diagnosis report of this chain as it was
+	// recorded; Wait false answers at once.
+	Report *ReportRef `json:"report,omitempty" jsonschema:"optional: hand over the diagnosis report of an activity of this chain as recorded; {} is the report of the chain's first activity"`
+	Wait   *bool      `json:"wait,omitempty" jsonschema:"optional: false answers at once, with the other agent's activity running; default true, which waits for its answer"`
 	// Trace is added by the delegating agent's governance plugin.
 	Trace map[string]string `json:"_trace,omitempty" jsonschema:"set by the agent host; leave out"`
+}
+
+// ReportRef names the activity whose report is handed over: agent ""
+// is the chain's first (root_agent), and activity "" that agent's
+// activity in the chain (root_activity).
+type ReportRef struct {
+	Agent    string `json:"agent,omitempty" jsonschema:"the agent that wrote the report; default: the chain's first"`
+	Activity string `json:"activity,omitempty" jsonschema:"its activity; default: the chain's first"`
 }
 
 // PrincipalEnv is where mcp-gateway (1.17.1) tells an instance whom it
@@ -90,7 +103,7 @@ func Serve(ctx context.Context, socketDir, version, delegator string, why error)
 	s := mcp.NewServer(&mcp.Implementation{Name: "custos-agents", Version: version}, nil)
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "delegate",
-		Description: "Ask another agent on this host to do a task, and wait for its answer: its full last response, and its diagnosis report if it wrote one. The other agent works under its own permissions and approvals.",
+		Description: "Ask another agent on this host to do a task, and wait for its answer: its full last response, and its diagnosis report if it wrote one. The other agent works under its own permissions and approvals. With report, the other agent gets a diagnosis report of this chain as it was recorded; with wait false, the answer is only that it started.",
 		Annotations: &mcp.ToolAnnotations{OpenWorldHint: ptr(false)},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, a Args) (*mcp.CallToolResult, any, error) {
 		if delegator == "" {
@@ -108,11 +121,101 @@ func Ask(ctx context.Context, socketDir, delegator string, a Args) *mcp.CallTool
 	if !config.ValidName(a.Agent) {
 		return errResult("unknown agent %q", a.Agent)
 	}
-	res, err := run(ctx, filepath.Join(socketDir, a.Agent, "api.sock"), map[string]any{"prompt": a.Task, "trace": a.Trace, "wait": true}, delegator)
+	wait := a.Wait == nil || *a.Wait
+	body := map[string]any{"prompt": a.Task, "trace": a.Trace, "wait": wait}
+	if a.Report != nil {
+		hr, err := handedReport(ctx, socketDir, delegator, *a.Report, a.Trace)
+		if err != nil {
+			return errResult("report: %v", err)
+		}
+		body["report"] = hr
+	}
+	res, err := run(ctx, filepath.Join(socketDir, a.Agent, "api.sock"), body, delegator)
 	if err != nil {
 		return errResult("%v", err)
 	}
+	if !wait {
+		b, _ := json.Marshal(map[string]any{"agent": a.Agent, "activity": res["id"], "state": "running"})
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}
+	}
 	return answer(a.Agent, res)
+}
+
+// handedReport reads the report ref names, for delegator, from the agent
+// that wrote it: that agent answers only for an activity that handed
+// work over to delegator, or is delegator's own. The report must be of
+// the delegating activity's chain (its trace's root_activity).
+func handedReport(ctx context.Context, socketDir, delegator string, ref ReportRef, trace map[string]string) (map[string]any, error) {
+	root := trace["root_activity"]
+	if root == "" {
+		return nil, errors.New("this delegation has no trace, so no chain to take a report from")
+	}
+	if ref.Agent == "" {
+		ref.Agent = trace["root_agent"]
+	}
+	if ref.Activity == "" {
+		if ref.Agent != trace["root_agent"] {
+			return nil, fmt.Errorf("name the activity of agent %s whose report to hand over", ref.Agent)
+		}
+		ref.Activity = root
+	}
+	if !config.ValidName(ref.Agent) || !validID(ref.Activity) {
+		return nil, fmt.Errorf("no activity %q of agent %q", ref.Activity, ref.Agent)
+	}
+	act, status, err := get(ctx, filepath.Join(socketDir, ref.Agent, "api.sock"), "/v1/activities/"+ref.Activity, delegator)
+	if status == http.StatusNotFound {
+		return nil, fmt.Errorf("activity %s of agent %s is none that handed work over to %s: its report is not %s's to pass on", ref.Activity, ref.Agent, delegator, delegator)
+	}
+	if err != nil {
+		return nil, err
+	}
+	actRoot, _ := act["root"].(map[string]any)
+	if act["id"] != root && (actRoot == nil || actRoot["activity"] != root) {
+		return nil, fmt.Errorf("activity %s of agent %s is not of this chain (%s)", ref.Activity, ref.Agent, root)
+	}
+	rep, ok := act["report"].(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("activity %s of agent %s wrote no diagnosis report (report_diagnosis)", ref.Activity, ref.Agent)
+	}
+	return map[string]any{"agent": ref.Agent, "activity": ref.Activity, "report": rep}, nil
+}
+
+// validID is an activity id fit for a path.
+func validID(id string) bool {
+	if id == "" || len(id) > 128 {
+		return false
+	}
+	for _, r := range id {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.') || id == "." || id == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// get reads a path of an agent's control API for delegator.
+func get(ctx context.Context, sock, path, delegator string) (map[string]any, int, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://agent"+path, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set(HeaderDelegator, delegator)
+	res, err := client(sock).Do(req)
+	if err != nil {
+		return nil, 0, fmt.Errorf("agent not reachable: %w", err)
+	}
+	defer res.Body.Close()
+	rb, _ := io.ReadAll(io.LimitReader(res.Body, 4<<20))
+	if res.StatusCode/100 != 2 {
+		return nil, res.StatusCode, fmt.Errorf("agent answered %d: %s", res.StatusCode, bytes.TrimSpace(rb))
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rb, &out); err != nil {
+		return nil, res.StatusCode, err
+	}
+	return out, res.StatusCode, nil
 }
 
 // answer is the delegating agent's result (CONTRACT.md §9): the other

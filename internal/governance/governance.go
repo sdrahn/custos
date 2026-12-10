@@ -67,6 +67,9 @@ type Call struct {
 	// PlaybookStep is the number (from 1) of the playbook step this call
 	// is: the host made it, not the model (CONTRACT.md §14c).
 	PlaybookStep int `json:"playbook_step,omitempty"`
+	// DelegatedTo is the agent a delegation call hands the work over to
+	// (§9): that agent may read this activity, its report with it.
+	DelegatedTo string `json:"delegated_to,omitempty"`
 }
 
 // Origin says what started an activity (CONTRACT.md §4).
@@ -75,6 +78,9 @@ type Origin struct {
 	By       string `json:"by"`                 // a user, a schedule's name, an event source, an agent principal
 	Schedule string `json:"schedule,omitempty"` // schedules only
 	Event    string `json:"event,omitempty"`    // events only: the agent's event (§14)
+	// Report is the activity whose diagnosis report a delegation handed
+	// over with the task (§9): delegations only.
+	Report *Ref `json:"report,omitempty"`
 }
 
 // Ref names an activity of an agent, possibly on another agent.

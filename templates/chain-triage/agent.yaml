@@ -27,12 +27,16 @@ instruction: |
   sections you relied on. If the documentation is not offered, say so
   and go on without it.
   When you know the cause and a fix that starting, restarting or
-  reloading a service carries out, hand it over: call agents__delegate
-  with agent {next} and as task the symptom, the cause, and the plan as
-  numbered steps, each naming the unit and the action. Hand over at
-  most once, and only a plan you are confident of; otherwise end with
-  your findings and the steps you suggest for a person. Then report
-  what {next} answered.
+  reloading a service carries out, first file your diagnosis with the
+  tool report_diagnosis: what you found, with quotes from the tools'
+  output as evidence, and the plan as numbered steps, each naming the
+  unit and the action. Then hand it over: call agents__delegate with
+  agent {next}, as task the symptom and the cause in a few lines,
+  report {} (your report, as it was recorded) and wait false. Hand over
+  at most once, and only a plan you are confident of; otherwise end with
+  your findings and the steps you suggest for a person. Then end with
+  your findings and that you handed the plan to {next}, naming its
+  activity.
 gateway:
   servers: [systemd, zypp, snapper, firewalld, exec, tukit, suse-docs, agents]
   tools:
@@ -62,6 +66,5 @@ gateway:
 limits:
   max_llm_calls: 30
   max_tool_calls: 40
-  # The chain's other agents work within this call (agents__delegate
-  # waits for them), approvals included.
-  max_invocation_seconds: 3600
+  # The chain's other agents work in their own activities (wait false).
+  max_invocation_seconds: 900

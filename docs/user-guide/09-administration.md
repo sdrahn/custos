@@ -210,18 +210,21 @@ of system are offered disabled.
 A chain is three agents that pass a problem on to each other, so that
 each has only the rights its step needs:
 
-1. `NAME-triage` (advisory) looks into the problem and writes a
-   numbered plan. It changes nothing, and hands the plan over.
+1. `NAME-triage` (advisory) looks into the problem and files a
+   diagnosis report with a numbered plan. It changes nothing, and hands
+   the report over.
 2. `NAME-plan` (supervised) takes a snapper snapshot of the root file
-   system before anything changes, and hands the plan over with the
-   snapshot's number. On a transactional system it notes the current
-   snapshot instead.
+   system before anything changes, and hands triage's report over with
+   the snapshot's number. On a transactional system it notes the
+   current snapshot instead.
 3. `NAME-fix` (supervised) carries the plan out, one step at a time, and
    ends with what it did and how to roll back.
 
 Each hands over by delegation, so turn delegation on first
 ([chapter 3](03-gateway.md#delegation)). Each agent may delegate only to
-the next one. Then:
+the next one. The report goes over as it was recorded, not retold, and
+no agent waits for the next: each step is an activity of its own, with
+its own time limit and approvals. Then:
 
 ```bash
 agent-admin chain create web                          # web-triage, web-plan, web-fix
