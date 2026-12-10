@@ -56,6 +56,13 @@ const (
 	// EventSkipped: an event (§14) started no activity (damped, or the
 	// agent refused).
 	EventSkipped = "event.skipped"
+
+	// The learnings' store (§9a): the knowledge server records a
+	// learner's proposal; agent-admin a person's decision on it, and an
+	// approval taken back.
+	KnowledgeProposed = "knowledge.proposed"
+	KnowledgeDecided  = "knowledge.decided"
+	KnowledgeExpired  = "knowledge.expired"
 )
 
 var MessageIDs = map[string]string{
@@ -89,6 +96,10 @@ var MessageIDs = map[string]string{
 	EventSkipped:       "6f3c0e1a9b2d4c58a7e1f2d3c4b5a674",
 	CategoriesDisabled: "6f3c0e1a9b2d4c58a7e1f2d3c4b5a675",
 	GatewayData:        "6f3c0e1a9b2d4c58a7e1f2d3c4b5a676",
+
+	KnowledgeProposed: "6f3c0e1a9b2d4c58a7e1f2d3c4b5a677",
+	KnowledgeDecided:  "6f3c0e1a9b2d4c58a7e1f2d3c4b5a678",
+	KnowledgeExpired:  "6f3c0e1a9b2d4c58a7e1f2d3c4b5a679",
 }
 
 // HostEvents are the events an agent host writes itself (CONTRACT.md

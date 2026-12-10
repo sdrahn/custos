@@ -19,7 +19,7 @@ OPA        ?= opa
 GATEWAY_POLICY ?= $(DATADIR)/mcp-gateway/policy
 
 LDFLAGS := -X github.com/sdrahn/custos/internal/launcher.Version=$(VERSION)
-BINS := agent-launcher agent-admin agent-delegate agent-openshell-relay custos-setup
+BINS := agent-launcher agent-admin agent-delegate agent-openshell-relay custos-setup custos-knowledge
 # The functional tests' helpers (package custos-tests).
 TESTBINS := fakemodel testsrv testidp secondhost
 
@@ -73,7 +73,7 @@ selinux/custos.pp: selinux/custos.te selinux/custos.fc
 
 install: build
 	install -d $(DESTDIR)$(LIBEXECDIR)/custos
-	install -m 0755 bin/agent-launcher bin/agent-delegate bin/agent-openshell-relay $(DESTDIR)$(LIBEXECDIR)/custos/
+	install -m 0755 bin/agent-launcher bin/agent-delegate bin/agent-openshell-relay bin/custos-knowledge $(DESTDIR)$(LIBEXECDIR)/custos/
 	install -d $(DESTDIR)$(SBINDIR)
 	install -m 0755 bin/agent-admin $(DESTDIR)$(SBINDIR)/agent-admin
 	install -m 0755 bin/custos-setup $(DESTDIR)$(SBINDIR)/custos-setup

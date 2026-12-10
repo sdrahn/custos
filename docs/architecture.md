@@ -20,6 +20,7 @@ never in shared code paths:
 | Root's tools | root | `agent-admin`, `custos-setup` | the agents' sockets, the journal, the gateway's data and control socket (§6, §13) |
 | The OpenShell relay | root, one per sandboxed agent | `agent-openshell-relay` | the agent's socket on the host, OpenShell's port forward (§16a) |
 | The delegation server | mcp-gateway's server user | `agent-delegate` | MCP (to the gateway), the agents' sockets (§9) |
+| The knowledge server | its own account, `custos-knowledge` | `custos-knowledge` | MCP (to the gateway), the learnings' files, the journal (§9a) |
 
 Security properties are enforced by mcp-gateway, systemd and SELinux
 (§1), so no side trusts code of another side by linking it: the agent's
@@ -47,6 +48,7 @@ A package imports only packages from rows above its own layer.
 | 1 | `internal/config` | both | `agent.yaml`: reading and checking | §14 |
 | 2 | `internal/governance` | agent | the plugin every agent loads: local limits, records, activities, pause, diagnosis reports, marking tool output as data | §4, §4a, §8, §10 |
 | 2 | `internal/delegate` | delegation | the `agents` MCP server's one tool | §9 |
+| 2 | `internal/knowledge` | knowledge, root | the learnings: an entry, what a proposal must hold, their files | §9a |
 | 2 | `internal/openshell` | root | an agent's configuration as OpenShell's policy, provider and arguments; the same policy and provider for another agent program, from a `Sandbox` it fills | §3a, §16a |
 | 2 | `internal/relay` | relay | the host side of a sandboxed agent | §16a |
 | 2 | `internal/category` | root | the task categories' data: catalog, state, envelope | §6a |
@@ -54,6 +56,7 @@ A package imports only packages from rows above its own layer.
 | 3 | `internal/agui` | agent | the AG-UI endpoint: runs in, events out | §11 |
 | 3 | `internal/gatewayconf` | root | what Custos reads of mcp-gateway's configuration (its HTTPS listener, the name agents reach it by) | §16a |
 | 3 | `internal/host/hosttest` | tests | a host for tests: temporary files, recorded commands, fixed clock | |
+| 3 | `internal/knowledge/server` | knowledge | the `knowledge` MCP server's tools: search, outcomes from the journal, propose | §9a |
 | 4 | `internal/launcher` | agent | assembling one agent; the control API's handlers; sessions | §5, §16 |
 | 4 | `internal/admin` | root | the core of `agent-admin`: an agent's lifecycle, its gateway data, mode, permissions, owners, credentials, schedules and events, the network fence, the emergency stop, category enablement and the seal | §6, §6b, §8, §13, §15, §17 |
 | 5 | `internal/admin/templates` | root | agent templates, model defaults, compare and apply | §14a, §14b |
@@ -64,7 +67,8 @@ A package imports only packages from rows above its own layer.
 | 5 | `internal/admin/admintest` | tests | `agent-admin` on a test host, with the shipped categories and an agent | |
 | 6 | `internal/admin/setup` | root | `custos-setup`: the bundled diagnostics install | §17a |
 | 6 | `internal/admin/chain` | root | `agent-admin chain create`: a chain of agents (triage, planner, fixer) from the chain templates, the planner's snapshots promoted | §6a, §14a, §17 |
-| 7 | `cmd/agent-launcher`, `cmd/agent-delegate`, `cmd/agent-openshell-relay`, `cmd/agent-admin`, `cmd/custos-setup` | | the programs: arguments, environment, exit status | |
+| 6 | `internal/admin/knowledge` | root | `agent-admin knowledge`: a person's decisions on the learnings (approve, reject, expire), recorded as that person | §9a, §17 |
+| 7 | `cmd/agent-launcher`, `cmd/agent-delegate`, `cmd/agent-openshell-relay`, `cmd/agent-admin`, `cmd/custos-setup`, `cmd/custos-knowledge` | | the programs: arguments, environment, exit status | |
 
 The packages on top of `internal/admin` (layers 5 and 6) are functions
 that take the `*admin.Admin` first. They use its exported API and never
@@ -126,7 +130,7 @@ replacing one is a change of one package.
 | Module | For | Used in |
 | --- | --- | --- |
 | `google.golang.org/adk`, `google.golang.org/genai` | the agent host | the agent's packages (above) |
-| `github.com/modelcontextprotocol/go-sdk` | MCP, to the gateway and as the delegation server | `internal/gateway`, `internal/governance`, `internal/launcher`, `internal/delegate` |
+| `github.com/modelcontextprotocol/go-sdk` | MCP, to the gateway and as the delegation and knowledge servers | `internal/gateway`, `internal/governance`, `internal/launcher`, `internal/delegate`, `internal/knowledge/server` |
 | `github.com/openai/openai-go/v3` | the requests and answers of OpenAI-compatible chat completions | `internal/openai` |
 | `github.com/coreos/go-systemd/v22` | journald's protocol | `internal/journal` |
 | `golang.org/x/oauth2`, `github.com/golang-jwt/jwt/v5` | the client credentials grant; reading a token's claims | `internal/admin/idp` |

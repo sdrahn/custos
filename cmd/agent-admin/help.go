@@ -133,6 +133,17 @@ var help = sortedHelp([]helpGroup{
 			"Feedback on an activity's diagnosis report (CONTRACT.md §4a).",
 		}},
 	}},
+	{"Learnings (CONTRACT.md §9a)", []helpEntry{
+		{"knowledge [list] [--state proposed|approved|rejected|expired]", []string{
+			"The learnings a learner proposed through the gateway's server knowledge, with their state, as JSON.",
+		}},
+		{"knowledge show ID", []string{"One learning, with the activities and feedback it rests on, as JSON."}},
+		{"knowledge approve ID [--reason TEXT]", []string{
+			"Let agents find the learning (knowledge__search) for 90 days. Approving it again renews them.",
+		}},
+		{"knowledge reject ID --reason TEXT", []string{"Keep the learning from agents for good."}},
+		{"knowledge expire ID [--reason TEXT]", []string{"Take an approval back: agents no longer find the learning."}},
+	}},
 	{"The host: task categories, the seal, issuers (CONTRACT.md §6b)", []helpEntry{
 		{"enable CATEGORY… | --all", []string{
 			"Enable task categories on a diagnostics-only host. They start supervised.",

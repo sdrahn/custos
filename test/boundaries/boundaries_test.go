@@ -24,12 +24,12 @@ var layers = [][]string{
 	// Leaves: nothing of this module.
 	{"internal/journal", "internal/peercred", "internal/playbook", "internal/gateway", "internal/gatewayctl", "internal/clienttools", "internal/openai", "internal/readiness", "internal/testutil"},
 	{"internal/config"},
-	{"internal/category", "internal/delegate", "internal/openshell", "internal/host", "internal/governance", "internal/relay"},
-	{"internal/gatewayconf", "internal/agui", "internal/host/hosttest"},
+	{"internal/category", "internal/delegate", "internal/knowledge", "internal/openshell", "internal/host", "internal/governance", "internal/relay"},
+	{"internal/gatewayconf", "internal/agui", "internal/host/hosttest", "internal/knowledge/server"},
 	{"internal/launcher", "internal/admin"},
 	{"internal/admin/idp", "internal/admin/templates", "internal/admin/promotion", "internal/admin/oshsetup", "internal/admin/chat", "internal/admin/admintest"},
-	{"internal/admin/setup", "internal/admin/chain"},
-	{"cmd/agent-launcher", "cmd/agent-delegate", "cmd/agent-openshell-relay", "cmd/agent-admin", "cmd/custos-setup"},
+	{"internal/admin/setup", "internal/admin/chain", "internal/admin/knowledge"},
+	{"cmd/agent-launcher", "cmd/agent-delegate", "cmd/agent-openshell-relay", "cmd/agent-admin", "cmd/custos-setup", "cmd/custos-knowledge"},
 }
 
 // The agent's process and root's tools meet at the agent's socket and in
@@ -48,7 +48,7 @@ var (
 var owners = map[string][]string{
 	"google.golang.org/adk":            {"internal/launcher", "internal/governance", "internal/agui", "internal/clienttools", "internal/openai", "internal/testutil"},
 	"google.golang.org/genai":          {"internal/launcher", "internal/governance", "internal/agui", "internal/clienttools", "internal/openai", "internal/testutil"},
-	"github.com/modelcontextprotocol/": {"internal/launcher", "internal/governance", "internal/gateway", "internal/delegate"},
+	"github.com/modelcontextprotocol/": {"internal/launcher", "internal/governance", "internal/gateway", "internal/delegate", "internal/knowledge/server"},
 	"github.com/openai/":               {"internal/openai"},
 	"github.com/coreos/go-systemd/":    {"internal/journal"},
 	"golang.org/x/oauth2":              {"internal/admin/idp"},
