@@ -27,6 +27,10 @@
 //	user text with CHANGE          → text with the reason, and call <prefix>__change {"value": "test"}
 //	                                   ({"value": "fail"} with CHANGE FAIL: the call fails)
 //	user text with DELEGATE a t…   → call agents__delegate {"agent": a, "task": "t…"}
+//	user text with SEARCH u        → call knowledge__search {"unit": u} (#385)
+//	user text with PROPOSE a x     → call knowledge__propose: a learning about
+//	                                   custos-test.service, resting on activity x
+//	                                   of agent a and its report's evidence e1 (#385)
 //	user text with SAW REPORT      → text "saw: <the summary of the report handed
 //	                                   over with it>", or "saw no report"
 //	user text with NOTE n          → call <prefix>__read_note {"name": n}
@@ -265,6 +269,22 @@ func (m *Model) Respond(req *request) message {
 		return msg
 	}
 	switch {
+	case strings.Contains(in, "SEARCH "):
+		f := strings.Fields(in[strings.Index(in, "SEARCH ")+len("SEARCH "):])
+		if len(f) == 0 {
+			return text("usage: SEARCH <unit>")
+		}
+		return call("", "knowledge__search", map[string]any{"unit": f[0]})
+	case strings.Contains(in, "PROPOSE "):
+		f := strings.Fields(in[strings.Index(in, "PROPOSE ")+len("PROPOSE "):])
+		if len(f) < 2 {
+			return text("usage: PROPOSE <agent> <activity>")
+		}
+		return call("Proposing what the probe showed.", "knowledge__propose", map[string]any{
+			"text":       "The test server's probe answers when the server works: check it first.",
+			"applies_to": map[string]any{"units": []string{"custos-test.service"}},
+			"sources":    []any{map[string]any{"agent": f[0], "activity": f[1], "evidence": []string{"e1"}}},
+		})
 	case strings.Contains(in, "CALL "):
 		f := strings.Fields(in[strings.Index(in, "CALL ")+len("CALL "):])
 		if len(f) == 0 {

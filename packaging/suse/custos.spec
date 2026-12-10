@@ -68,7 +68,8 @@ Requires(post): selinux-policy-%{selinuxtype}
 %description selinux
 SELinux domain agent_t for custos's agents (they may reach the
 gateway's MCP socket, never its control socket nor another agent's
-socket), and mcpsrv_agents_t for the gateway's delegation server.
+socket), mcpsrv_agents_t for the gateway's delegation server, and
+mcpsrv_knowledge_t for its store of learnings.
 
 %package cockpit
 Summary:        Cockpit page for custos's agents
@@ -218,7 +219,7 @@ fi
 # a launcher left bin_t would run outside agent_t. Root's OpenShell
 # registration, made by hand or by agent-admin openshell-setup, gets the
 # type the relay may read.
-for d in %{_libexecdir}/custos /run/agents /var/lib/agents /etc/custos /root/.config/openshell; do
+for d in %{_libexecdir}/custos /run/agents /var/lib/agents /var/lib/custos /etc/custos /root/.config/openshell; do
     [ -e "$d" ] && restorecon -R "$d" || :
 done
 
@@ -229,6 +230,7 @@ done
 %dir %{_libexecdir}/custos
 %{_libexecdir}/custos/agent-launcher
 %{_libexecdir}/custos/agent-delegate
+%{_libexecdir}/custos/custos-knowledge
 %{_libexecdir}/custos/agent-openshell-relay
 %{_libexecdir}/custos/agent-openshell-logs
 %{_libexecdir}/custos/agent-openshell-start

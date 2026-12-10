@@ -25,6 +25,7 @@ person behind `sudo` (`SUDO_USER`), else `USER`.
 | `agent-admin apply-template NAME [--template TEMPLATE] [--configuration] [--permissions]` | give an agent its template's configuration and/or permissions ([below](#compare-template)) |
 | `agent-admin playbooks` | the diagnostic playbooks, as JSON (no root needed; [below](#playbooks)) |
 | `agent-admin feedback NAME ACTIVITY [--hypothesis ID=VERDICT…] [--plan useful\|not_useful] [--executed] [--comment TEXT]` | your feedback on a diagnosis report ([below](#reports)) |
+| `agent-admin knowledge [list\|show ID\|approve ID\|reject ID\|expire ID]` | the learnings agents proposed, and your decision on them ([below](#learnings)) |
 | `agent-admin draft NAME [--template TEMPLATE] [--sandbox openshell …]` | a new agent's starting configuration, with the model defaults, for where it runs (no root needed) |
 | `agent-admin defaults [--from FILE \| --clear]` | the model for new agents ([chapter 5](05-configuration.md#model-defaults)) |
 | `agent-admin edit NAME --from FILE` | replace its configuration and apply it |
@@ -629,6 +630,50 @@ Per hypothesis `confirmed`, `rejected` or `unsure`; the plan `useful` or
 `not_useful`; `--executed` when you carried it out. It is recorded with
 your name (`diagnosis.feedback`), outside the agent, and refused for an
 activity without a report or a hypothesis it does not have.
+
+## Learnings {#learnings}
+
+What an outcome you confirmed showed can be kept for later activities,
+as a **learning**: "without a size limit the journal fills /var: limit
+it first". Learnings are kept behind the gateway, by its server
+`knowledge`, and an agent finds one only after you approved it. To let
+agents use them:
+
+```bash
+cp /usr/share/custos/gateway/servers.d/knowledge.yaml /etc/mcp-gateway/servers.d/
+```
+
+and give the agents the permissions, as for any server:
+
+```yaml
+- {server: knowledge, tool: search, read_only: true}     # find approved learnings
+- {server: knowledge, tool: outcomes, read_only: true}   # the learner: finished activities
+- {server: knowledge, tool: propose, read_only: true}    # the learner: propose a learning
+```
+
+A learner proposes a learning from finished activities. Each one it
+rests on must have a diagnosis report whose cited evidence Custos
+verified, and your feedback confirming it: a hypothesis `confirmed`, or
+`--executed` ([above](#reports)). A learning is in the learner's own
+words: one that copies a quote of those reports is refused, as a log
+line that injects instructions could otherwise become a lasting one.
+
+Then you decide:
+
+```bash
+agent-admin knowledge --state proposed     # what waits for you, as JSON
+agent-admin knowledge show k-3f2a9c0d1e4b5a67
+agent-admin knowledge approve k-3f2a9c0d1e4b5a67
+agent-admin knowledge reject k-3f2a9c0d1e4b5a67 --reason "it quotes the log in other words"
+agent-admin knowledge expire k-3f2a9c0d1e4b5a67 --reason "nginx was replaced"
+```
+
+An approval holds for 90 days; approving it again renews it. Each
+decision is recorded with your name (`knowledge.decided`,
+`knowledge.expired`). A learning an agent finds is advice for it to
+check against what it sees, never a permission: learnings never promote
+a category or change what an agent may do. They are kept in
+`/var/lib/custos/knowledge`, one file each.
 
 ## Cancelling an activity {#cancel}
 

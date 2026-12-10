@@ -113,6 +113,40 @@ gen_require(`
 read_files_pattern(mcpsrv_agents_t, mcpgw_etc_t, mcpgw_etc_t)
 allow mcpsrv_agents_t self:unix_stream_socket create_stream_socket_perms;
 
+# The learnings' store (CONTRACT.md §9a): run by the gateway as
+# custos-knowledge, for every agent. It alone writes the learnings (root
+# decides on them with agent-admin), and reads the journal with
+# journalctl, as mcp-gateway's systemd server does, for the finished
+# activities and a person's feedback.
+mcp_gateway_backend_template(knowledge)
+type agent_knowledge_t;
+files_type(agent_knowledge_t)
+files_search_var_lib(mcpsrv_knowledge_t)
+manage_files_pattern(mcpsrv_knowledge_t, agent_knowledge_t, agent_knowledge_t)
+manage_dirs_pattern(mcpsrv_knowledge_t, agent_knowledge_t, agent_knowledge_t)
+# The agents' token issuers (/etc/mcp-gateway/policy/agents/_http.yaml), to
+# know a token's agent, as the delegation server.
+read_files_pattern(mcpsrv_knowledge_t, mcpgw_etc_t, mcpgw_etc_t)
+corecmd_exec_bin(mcpsrv_knowledge_t)
+kernel_read_kernel_sysctls(mcpsrv_knowledge_t)
+dev_read_urand(mcpsrv_knowledge_t)
+allow mcpsrv_knowledge_t self:fifo_file rw_fifo_file_perms;
+allow mcpsrv_knowledge_t self:process { getsched signal };
+allow mcpsrv_knowledge_t self:unix_dgram_socket create_socket_perms;
+logging_read_generic_logs(mcpsrv_knowledge_t)
+optional_policy(`
+	logging_read_all_logs(mcpsrv_knowledge_t)
+')
+optional_policy(`
+	gen_require(`
+		type syslogd_var_run_t;
+	')
+	list_dirs_pattern(mcpsrv_knowledge_t, syslogd_var_run_t, syslogd_var_run_t)
+	read_files_pattern(mcpsrv_knowledge_t, syslogd_var_run_t, syslogd_var_run_t)
+')
+fs_getattr_xattr_fs(mcpsrv_knowledge_t)
+fs_getattr_tmpfs(mcpsrv_knowledge_t)
+
 # The diagnostic commands Custos ships for mcp-gateway's exec server
 # (templates/exec.d-diagnostics.yaml, installed in /etc/mcp-gateway/exec.d
 # by custos-setup) run in its domain, mcpsrv_exec_t, whose shipped rules
