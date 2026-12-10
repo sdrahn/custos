@@ -111,7 +111,8 @@ hid=$(jq -r .id <<<"$d")
 check "t2 filed its report before handing over" json_ok "$d" '.report.summary == "The probe answers."'
 check "with wait false, t2's delegation answered at once: t1 is running" json_ok "$d" \
 	'[.calls[] | select(.tool == "agents__delegate")][0] | .state == "ok" and .delegated_to == "t1"'
-check "t2's answer names t1's running activity" summary_has "$d" '"state":"running"'
+# The tool's answer reaches the model as JSON in the tool result: quoted.
+check "t2's answer says t1's activity is running" json_ok "$d" '.summary | test("state[^a-z]*running")'
 check "t1 recorded the report handed over, by reference" eventually 20 journal_has t1 invocation.start \
 	".AGENT_PARENT_ACTIVITY == \"$hid\" and .AGENT_REPORT_AGENT == \"t2\" and .AGENT_REPORT_ACTIVITY == \"$hid\""
 tid=$(journal t1 invocation.start | jq -r "select(.AGENT_PARENT_ACTIVITY == \"$hid\") | .AGENT_INVOCATION" | tail -n1)
