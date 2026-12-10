@@ -244,6 +244,22 @@ works on it, and a new message waits until it has finished. Its answer
 is in **Activity**. An agent shows chat only with
 `interaction.agui: true` ([chapter 5](05-configuration.md#interaction)).
 
+## Chains tab {#chains}
+
+The chains on the host ([chapter 9](09-administration.md#chains)), from
+`agent-admin chains`: each chain's agents in the order the work is
+handed over, whether the planner is in it, and its last five runs, the
+activities its triage agent started, each with the activities handed
+over in it and their state. A run or a step opens on the Activity tab.
+**Leave the planner out** and **Put the planner in** run `agent-admin
+chain planner` through the root bridge, so they need administrative
+access.
+
+**Who may hand over to whom** lists every agent's permission to
+delegate (`agents__delegate`), chain or not: the agent it names, or
+"any agent" for a permission without a limit, and what the gateway
+decides for it.
+
 ## Policy tab {#policy}
 
 **Posture** lists every agent's mode and how many of its permissions

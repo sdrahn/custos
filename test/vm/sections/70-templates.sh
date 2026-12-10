@@ -149,6 +149,21 @@ check "ct-fix may delegate to no one" bash -c "$(declare -f opa_args); [ \"\$(op
 check "agent-admin compare: each is the same as its template" bash -c \
 	"agent-admin compare ct-triage ct-plan ct-fix | jq -e 'all(.[]; .recorded and .configuration.same and .permissions.same)' >/dev/null"
 check "a second chain ct is refused" not agent-admin chain create ct
+# The planner switch (#387): off re-points triage at the fixer, keeps the
+# planner; on points it at the planner again.
+check "agent-admin chains lists ct with its planner" bash -c \
+	"agent-admin chains | jq -e '.ct | .planner and .order == [\"ct-triage\", \"ct-plan\", \"ct-fix\"]' >/dev/null"
+check "agent-admin chain planner ct off" agent-admin chain planner ct off
+check "planner off: ct-triage hands over to ct-fix, ct-plan stays" bash -c \
+	"grep -qx 'next: ct-fix' /etc/custos/agents/ct-triage/chain && test -e /etc/custos/agents/ct-plan &&
+	 agent-admin chains | jq -e '.ct | (.planner | not) and .order == [\"ct-triage\", \"ct-fix\"]' >/dev/null"
+check "the gateway lets ct-triage delegate to ct-fix now" eventually 20 bash -c \
+	"$(declare -f opa_args); [ \"\$(opa_args ct-triage delegate agents '{\"agent\": \"ct-fix\"}')\" = allow ]"
+check "and no longer to ct-plan" bash -c "$(declare -f opa_args); [ \"\$(opa_args ct-triage delegate agents '{\"agent\": \"ct-plan\"}')\" != allow ]"
+check "agent-admin chain planner ct on" agent-admin chain planner ct on
+check "planner on: ct-triage hands over to ct-plan again, as its template" bash -c \
+	"grep -qx 'next: ct-plan' /etc/custos/agents/ct-triage/chain &&
+	 agent-admin compare ct-triage | jq -e 'all(.[]; .configuration.same and .permissions.same)' >/dev/null"
 for n in ct-triage ct-plan ct-fix; do agent-admin delete "$n" >/dev/null 2>&1; done
 check "agent-admin chain create ct --no-planner --supervised-snapshots is refused" not agent-admin chain create ct --no-planner --supervised-snapshots
 check "agent-admin chain create ct --no-planner: ct-triage hands over to ct-fix" bash -c \

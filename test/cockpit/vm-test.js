@@ -401,6 +401,32 @@ const gwAudit = jq => `journalctl -u mcp-gateway.service -o cat --no-pager --sin
         vm("agent-admin delete nokey");
     });
 
+    await step("the Chains tab", async () => {
+        // A chain (agent-admin chain create, §14a), shown before it runs;
+        // its planner switched out and in through the root bridge (#387).
+        vm("for n in cc-triage cc-plan cc-fix; do agent-admin delete $n >/dev/null 2>&1; done");
+        check(vm("agent-admin chain create cc --supervised-snapshots >/dev/null") !== null, "a chain cc to show");
+        await go("/chains");
+        const flow = frame().locator("#chain-flow-cc");
+        await flow.waitFor({ timeout: 60000 });
+        check((await flow.textContent()).replace(/\s+/g, " ") === "cc-triage triage→cc-plan planner→cc-fix fixer",
+              "the chain's flow: cc-triage, cc-plan, cc-fix", await flow.textContent());
+        check(await frame().locator("#handoffs tr[data-from=cc-triage][data-to=cc-plan]").isVisible() &&
+              await frame().locator("#handoffs tr[data-from=triage][data-to=patch-pilot]").isVisible(),
+              "who may hand over to whom, from the gateway data of every agent");
+        await shot("chains");
+        await frame().locator("#chain-planner-cc").click();
+        await frame().locator("#chain-cc").getByText("planner off").waitFor({ timeout: 60000 });
+        check(vm("grep -qx 'next: cc-fix' /etc/custos/agents/cc-triage/chain && test -e /etc/custos/agents/cc-plan") !== null,
+              "Leave the planner out: cc-triage hands over to cc-fix, cc-plan stays");
+        check(vm(`agent-admin show cc-triage | jq -e '[.agents["cc-triage"].permissions[] | select(.tool == "delegate") | .args.agent] == ["^cc-fix$"]' >/dev/null`) !== null,
+              "its permission to delegate names cc-fix");
+        await frame().locator("#chain-planner-cc").click();
+        await frame().locator("#chain-cc").getByText("planner on").waitFor({ timeout: 60000 });
+        check(vm("grep -qx 'next: cc-plan' /etc/custos/agents/cc-triage/chain") !== null, "Put the planner in: cc-triage hands over to cc-plan again");
+        vm("for n in cc-triage cc-plan cc-fix; do agent-admin delete $n >/dev/null 2>&1; done");
+    });
+
     await step("the emergency stop", async () => {
         await go("/activity");
         await frame().locator("#stop-all").click();

@@ -251,6 +251,22 @@ approvals, or a promotion of their own ([chapter
 enabled, `chain create` stops and creates nothing: `agent-admin enable
 snapshots` first, or `--no-planner`.
 
+To take the planner out of a chain, or put it back:
+
+```bash
+agent-admin chains                    # the chains, their agents and order
+agent-admin chain planner web off     # web-triage hands over to web-fix
+agent-admin chain planner web on      # and to web-plan again
+```
+
+Off changes only the name triage hands over to, in its instruction and
+its permission to delegate; your own edits to web-triage stay. The
+planner agent stays, idle, with its promotion. For a chain created with
+`--no-planner`, `on` creates the planner first, its snapshots promoted
+as at `chain create` (`--supervised-snapshots` keeps them needing an
+approval). Cockpit's Chains tab has the same switch
+([chapter 8](08-cockpit.md#chains)).
+
 To remove a chain, delete its agents (`agent-admin delete web-triage`,
 and so on).
 

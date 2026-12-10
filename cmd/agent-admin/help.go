@@ -80,6 +80,10 @@ var help = sortedHelp([]helpGroup{
 			"Create a chain of agents from the chain templates: NAME-triage hands its plan over to NAME-plan, which takes a snapshot and hands over to NAME-fix. Delegation must be on.",
 			"The planner's snapshots are promoted within its template's envelope, recorded as any promotion. --supervised-snapshots leaves them needing approval; --no-planner leaves the planner out.",
 		}},
+		{"chain planner NAME on|off [--supervised-snapshots]", []string{
+			"Turn the chain's planner off (triage hands over to the fixer; the planner agent stays, idle) or on again (created if it is missing, its snapshots promoted unless --supervised-snapshots).",
+		}},
+		{"chains", []string{"The chains of agents, as JSON: their agents by role, the order they hand over in, whether the planner is on."}},
 	}},
 	{"What an agent may do (enforced by mcp-gateway)", []helpEntry{
 		{"mode NAME advisory|supervised|bounded", []string{"Set the agent's autonomy mode."}},

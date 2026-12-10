@@ -1300,6 +1300,42 @@ const cockpit_path = u => (new URL(u).hash.replace(/^#\/?/, "").split("/")[0]);
           !(await page.isHidden("#disable-open")) && await page.isHidden("#enablement button:has-text('Enable…')"),
           "a full host: the card shows every category enabled, and offers Disable…");
 
+    // Chains tab (§14a, #387): the flow, the planner switch, who may hand
+    // over to whom, and the runs with their steps, linked to Activity.
+    await page.goto(url + "?chains#/chains");
+    await page.waitForSelector("#chain-web .chain-run");
+    check((await page.textContent("#chain-flow-web")).replace(/\s+/g, " ") === "web-triage triage→web-plan planner→web-fix fixer",
+          "a chain's flow: triage, planner, fixer");
+    check((await page.textContent("#chain-web")).includes("planner on"), "the planner is in the chain");
+    const runs = await page.$$eval("#chain-web .chain-run", rs => rs.map(r => r.dataset.id));
+    check(JSON.stringify(runs) === JSON.stringify(["e-c0a1", "e-c0a0"]), "the chain's runs are its triage agent's own, newest first");
+    const run = await page.textContent("#chain-web .chain-run[data-id=e-c0a1]");
+    check(run.includes("web-plan e-c0b2") && run.includes("finished") && run.includes("web-fix e-c0c3") && run.includes("waiting for approval"),
+          "a run's steps: the activities handed over in it, with their state");
+    check((await page.textContent("#chain-web .chain-run[data-id=e-c0a0]")).includes("nothing handed over"), "a run that handed nothing over");
+    const ho = await page.$$eval("#handoffs tbody tr", rs => rs.map(r => r.dataset.from + ">" + r.dataset.to + ":" + r.cells[2].textContent));
+    check(ho.includes("web-triage>web-plan:allowed") && ho.includes("web-plan>web-fix:allowed") && ho.includes("triage>:allowed"),
+          "who may hand over to whom, from the delegation permissions" + " (" + ho.join(", ") + ")");
+    check((await page.textContent("#handoffs")).includes("any agent"), "a delegation permission without a limit: any agent");
+    await page.click("#chain-planner-web");
+    await page.waitForFunction(() => document.querySelector("#chain-web").textContent.includes("planner off"));
+    const sw = await spawned("agent-admin chain planner web off");
+    check(sw.length === 1 && sw[0][4] === "require", "the planner switch runs agent-admin chain planner through the root bridge");
+    check((await page.textContent("#chain-flow-web")).replace(/\s+/g, " ") === "web-triage triage→web-fix fixer" &&
+          (await page.$$eval("#handoffs tbody tr", rs => rs.map(r => r.dataset.from + ">" + r.dataset.to))).includes("web-triage>web-fix"),
+          "planner off: triage hands over to the fixer");
+    await page.click("#chain-web .chain-run[data-id=e-c0a1] a:text-is('web-fix e-c0c3')");
+    await page.waitForFunction(() => location.hash === "#/activity/web-fix/e-c0c3");
+    check(true, "a step links to its activity on the Activity tab");
+    if (shots) {
+        await page.goto(url + "?chains#/chains");
+        await page.waitForSelector("#chain-web .chain-run");
+        await page.screenshot({ path: path.join(shots, "chains.png"), fullPage: true });
+    }
+    await page.goto(url + "#/chains");
+    await page.waitForFunction(() => document.querySelector("#chains").textContent.includes("No chains"));
+    check(true, "no chains: says how to make one");
+
     check(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.join("; ") : ""));
     await browser.close();
 })().catch(e => { console.error(e); process.exit(1); });

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -156,4 +157,64 @@ func (t *Template) EnvelopeOf(cat string) ([]byte, error) {
 		return nil, fmt.Errorf("template %s has no envelope for category %s", t.name, cat)
 	}
 	return os.ReadFile(filepath.Join(t.Dir, "envelopes", strings.TrimSpace(cat)+".yaml"))
+}
+
+// Relink makes the chain agent name hand over to next instead (the
+// planner switch, §14a): in its configuration and its delegation
+// permission, the former next agent's name becomes next's, everything
+// else of them stays as it is; then its place records next.
+func Relink(a *admin.Admin, name, next string) error {
+	link, err := ChainLink(a, name)
+	if err != nil {
+		return err
+	}
+	if link == nil || !handsOver(link.Role) {
+		return fmt.Errorf("agent %s hands nothing over in a chain", name)
+	}
+	if err := host.CheckName(next); err != nil {
+		return err
+	}
+	old := link.Next
+	if old == next {
+		return nil
+	}
+	cur, err := os.ReadFile(filepath.Join(a.AgentDir(name), "agent.yaml"))
+	if err != nil {
+		return err
+	}
+	word := regexp.MustCompile(`(^|[^a-z0-9-])` + regexp.QuoteMeta(old) + `($|[^a-z0-9-])`)
+	cfg := cur
+	for word.Match(cfg) { // adjacent occurrences share a boundary
+		cfg = word.ReplaceAll(cfg, []byte("${1}"+next+"${2}"))
+	}
+	d, err := a.ReadGateway(name)
+	if err != nil {
+		return err
+	}
+	moved := false
+	for _, p := range d.Permissions {
+		if p["server"] != "agents" || p["tool"] != "delegate" {
+			continue
+		}
+		if args, ok := p["args"].(map[string]any); ok && args["agent"] == "^"+old+"$" {
+			args["agent"], moved = "^"+next+"$", true
+		}
+	}
+	if !moved {
+		return fmt.Errorf("agent %s has no permission to delegate to %s (args: {agent: '^%s$'}) to move to %s", name, old, old, next)
+	}
+	if !bytes.Equal(cfg, cur) {
+		if err := a.EditConfig(name, cfg); err != nil {
+			return err
+		}
+	}
+	if err := a.WriteGateway(name, d, false); err != nil {
+		return err
+	}
+	link.Next = next
+	if err := recordLink(a, name, *link); err != nil {
+		return err
+	}
+	fmt.Fprintf(a.Out, "agent %s hands over to %s, no longer to %s\n", name, next, old)
+	return nil
 }
