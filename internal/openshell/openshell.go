@@ -81,79 +81,23 @@ type binary struct {
 	Path string `yaml:"path"`
 }
 
-// Policy is the agent's sandbox policy (OpenShell policy schema v1).
-// The agent runs as OpenShell's unprivileged sandbox user, which owns the
-// sandbox's working directory (where its state lives).
+// Policy is the agent's sandbox policy (OpenShell policy schema v1):
+// FromConfig, then Sandbox.Policy.
 func Policy(cfg *config.Config) ([]byte, error) {
 	if _, err := hostPort(cfg.Gateway.URL); err != nil {
 		return nil, fmt.Errorf("gateway.url: %w", err)
 	}
-	// The gateway's rule comes with the provider (Profile): OpenShell adds
-	// the profile's endpoint, with the credential bound, when the provider
-	// is attached, and refuses a second rule for the same endpoint.
-	rules := map[string]rule{}
-	// The model endpoint, for agent-launcher only. Uninspected by default:
-	// the connection passes through at the TCP level, and OpenShell's
-	// proxy neither parses nor relays the model's requests and answers,
-	// the agent's largest and longest (calls that ended in EOF through
-	// it, #274). Its rule allows every request anyway (access: full).
-	// sandbox.openshell_inspect_model keeps OpenShell's HTTP inspection,
-	// with its per-request records.
-	model := func(host string, port int) endpoint {
-		if cfg.Sandbox.OpenShellInspectModel {
-			return endpoint{Host: host, Port: port, Protocol: "rest", Enforcement: "enforce", Access: "full"}
-		}
-		return endpoint{Host: host, Port: port}
+	s, err := FromConfig(cfg)
+	if err != nil {
+		return nil, err
 	}
-	if cfg.Model.Provider == "openai" {
-		m, err := hostPort(cfg.Model.Endpoint)
-		if err != nil {
-			return nil, fmt.Errorf("model.endpoint: %w", err)
-		}
-		rules["model"] = rule{Name: "model", Endpoints: []endpoint{model(m.host, m.port)}, Binaries: []binary{{Launcher}}}
-	} else {
-		rules["model"] = rule{Name: "model", Endpoints: []endpoint{
-			model("generativelanguage.googleapis.com", 443),
-			model("*-aiplatform.googleapis.com", 443),
-		}, Binaries: []binary{{Launcher}}}
-	}
-	p := map[string]any{
-		"version": 1,
-		"filesystem_policy": map[string]any{
-			"include_workdir": true,
-			"read_only":       []string{"/usr", "/lib", "/lib64", "/etc"},
-		},
-		"landlock":         map[string]any{"compatibility": "hard_requirement"},
-		"process":          map[string]any{"run_as_user": "sandbox", "run_as_group": "sandbox"},
-		"network_policies": rules,
-	}
-	return yaml.Marshal(p)
+	return s.Policy()
 }
 
-// Profile is the provider profile that binds the gateway token to the
-// gateway's endpoint only. Attaching the provider adds this endpoint to
-// the sandbox's network policy, for agent-launcher only.
+// Profile is the agent's provider profile, which binds the gateway token
+// to the gateway's endpoint only (Sandbox.Profile).
 func Profile(cfg *config.Config) ([]byte, error) {
-	gw, err := hostPort(cfg.Gateway.URL)
-	if err != nil {
-		return nil, fmt.Errorf("gateway.url: %w", err)
-	}
-	cred := map[string]any{
-		"name": "gateway_token", "description": "OAuth access token whose subject is agent-" + cfg.Name,
-		"env_vars": []string{TokenEnv}, "required": true, "auth_style": "bearer", "header_name": "authorization",
-	}
-	if r := Refresh(cfg); r != nil {
-		cred["refresh"] = r
-	}
-	return yaml.Marshal(map[string]any{
-		"id":           ProfileID(cfg.Name),
-		"display_name": "mcp-gateway for agent " + cfg.Name,
-		"description":  "Bearer token of agent-" + cfg.Name + " for mcp-gateway (custos)",
-		"category":     "data",
-		"credentials":  []map[string]any{cred},
-		"endpoints":    []map[string]any{{"host": gw.host, "port": gw.port, "protocol": "mcp", "enforcement": "enforce", "mcp": allMCP}},
-		"binaries":     []string{Launcher},
-	})
+	return sandboxOf(cfg).Profile()
 }
 
 // Refresh is the gateway token's refresh metadata when the agent has an
@@ -164,25 +108,7 @@ func Profile(cfg *config.Config) ([]byte, error) {
 // endpoint is the profile's; the client id and secret are the provider's
 // refresh material (agent-admin set-credential NAME gateway-client-secret).
 func Refresh(cfg *config.Config) map[string]any {
-	o := cfg.Gateway.OAuth
-	if o == nil {
-		return nil
-	}
-	r := map[string]any{
-		"strategy":  "oauth2_client_credentials",
-		"token_url": o.TokenURL,
-		"material": []map[string]any{
-			{"name": "client_id", "description": "OAuth client id of agent-" + cfg.Name, "required": true, "secret": false},
-			{"name": "client_secret", "description": "OAuth client secret of agent-" + cfg.Name, "required": true, "secret": true},
-		},
-	}
-	if len(o.Scopes) > 0 {
-		r["scopes"] = o.Scopes
-	}
-	if o.RefreshBefore > 0 {
-		r["refresh_before"] = fmt.Sprintf("%ds", o.RefreshBefore)
-	}
-	return r
+	return sandboxOf(cfg).refresh()
 }
 
 // SandboxConfig is the agent's configuration as the sandbox gets it: the
@@ -243,16 +169,13 @@ func hostURL(raw string) string {
 	return u.String()
 }
 
-// allMCP lets every known MCP method through OpenShell's MCP inspection
-// (OpenShell requires rules or this for protocol mcp); the tools are
-// mcp-gateway's to decide. The protocol revisions are the agent's (MCP
-// go-sdk v1.4 negotiates 2025-06-18): OpenShell allows only 2025-11-25
-// unless they are listed, and answers a request with another
-// Mcp-Protocol-Version 403 (notifications/initialized, the first).
-var allMCP = map[string]any{"allow_all_known_mcp_methods": true, "versions": MCPVersions}
-
 // MCPVersions are the MCP protocol revisions the agent may speak through
-// OpenShell.
+// OpenShell. The profile lets every known MCP method through OpenShell's
+// MCP inspection (OpenShell requires rules or this for protocol mcp); the
+// tools are mcp-gateway's to decide. The protocol revisions are the
+// agent's (MCP go-sdk v1.4 negotiates 2025-06-18): OpenShell allows only
+// 2025-11-25 unless they are listed, and answers a request with another
+// Mcp-Protocol-Version 403 (notifications/initialized, the first).
 var MCPVersions = []string{"2025-06-18", "2025-11-25"}
 
 type hp struct {

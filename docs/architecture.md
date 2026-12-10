@@ -47,7 +47,7 @@ A package imports only packages from rows above its own layer.
 | 1 | `internal/config` | both | `agent.yaml`: reading and checking | §14 |
 | 2 | `internal/governance` | agent | the plugin every agent loads: local limits, records, activities, pause, diagnosis reports, marking tool output as data | §4, §4a, §8, §10 |
 | 2 | `internal/delegate` | delegation | the `agents` MCP server's one tool | §9 |
-| 2 | `internal/openshell` | root | an agent's configuration as OpenShell's policy, provider and arguments | §3a, §16a |
+| 2 | `internal/openshell` | root | an agent's configuration as OpenShell's policy, provider and arguments; the same policy and provider for another agent program, from a `Sandbox` it fills | §3a, §16a |
 | 2 | `internal/relay` | relay | the host side of a sandboxed agent | §16a |
 | 2 | `internal/category` | root | the task categories' data: catalog, state, envelope | §6a |
 | 2 | `internal/host` | root | the system root's tools work on: files below a root, commands, clock, person, root's records | |
