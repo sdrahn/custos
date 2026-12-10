@@ -46,7 +46,8 @@ check "agent-admin knowledge approve" agent-admin knowledge approve "$id"
 check "journal: knowledge.decided by root" eventually 10 bash -c \
 	"journalctl -o json --all --no-pager --since '@$k_t0' AGENT_EVENT=knowledge.decided | jq -e 'select(.AGENT_KNOWLEDGE == \"$id\" and .AGENT_DECISION == \"approved\" and ._UID == \"0\")' >/dev/null"
 s=$(run_activity kf "SEARCH custos-test.service")
-check "approved, kf finds it" summary_has "$s" "$id"
+# With no id, the placeholder keeps the check from passing.
+check "approved, kf finds it" summary_has "$s" "${id:-no learning was stored}"
 s=$(run_activity kn "SEARCH custos-test.service")
 check "kn is not offered search" summary_has "$s" "not offered: knowledge__search"
 check "a rejection needs a reason" not agent-admin knowledge reject "$id"

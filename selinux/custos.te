@@ -146,6 +146,15 @@ optional_policy(`
 ')
 fs_getattr_xattr_fs(mcpsrv_knowledge_t)
 fs_getattr_tmpfs(mcpsrv_knowledge_t)
+# journalctl has a type of its own (openSUSE): the server runs it in its
+# domain. Denied, even its look-up in PATH fails ("executable file not
+# found").
+optional_policy(`
+	gen_require(`
+		type journalctl_exec_t;
+	')
+	can_exec(mcpsrv_knowledge_t, journalctl_exec_t)
+')
 
 # The diagnostic commands Custos ships for mcp-gateway's exec server
 # (templates/exec.d-diagnostics.yaml, installed in /etc/mcp-gateway/exec.d
