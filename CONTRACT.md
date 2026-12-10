@@ -1402,6 +1402,25 @@ supervised, each needing an approval. The host's enablement (§6b)
 applies: without `snapshots` enabled, no chain with a planner is
 created, and nothing of it stays.
 
+`agent-admin chain planner NAME off` takes the planner out of a chain
+that has one: triage then hands over to the fixer. In triage's
+`agent.yaml` and in its permission of the server `agents`, the
+planner's name becomes the fixer's, everything else of them stays (an
+administrator's edits too); its place records the new `next`. The
+planner agent stays, idle, with its promotion. `on` puts it back the
+same way, and creates it first, as `chain create` does, for a chain
+created with `--no-planner` (its snapshots promoted unless
+`--supervised-snapshots`). `agent-admin chains` lists the host's chains
+from the agents' places:
+
+```json
+{"web": {"agents": {"triage": "web-triage", "planner": "web-plan", "fixer": "web-fix"},
+         "order": ["web-triage", "web-plan", "web-fix"], "planner": true}}
+```
+
+`order` follows `next` from triage; `planner` is whether triage hands
+over to the planner.
+
 Creating an agent from a template records the template's name in
 `/etc/custos/agents/<name>/template`. `agent-admin compare` shows how an
 agent now differs from its template, and `apply-template` gives it the
@@ -1700,6 +1719,8 @@ standard error:
 | `edit NAME --from FILE` | validates, replaces `agent.yaml`, syncs schedules (a new schedule's timer is enabled and started, a removed one's disabled; one that stays keeps its state, and restarts for its calendar if it runs); systemd agents: `try-restart agent@<name>.service`; OpenShell agents: the policy, the profile and the sandbox as in §16a (at least `try-restart agent-openshell@<name>.service`). `sandbox.kind` (and `sandbox.openshell_gateway`, `sandbox.openshell_driver`) stay as created |
 | `create NAME --template TEMPLATE [--from FILE \| BACKEND]` | `create` from a template (§14a): its configuration as `draft` gives it (named `NAME`, with the model defaults, for BACKEND), or `FILE`'s; then the template's permissions and mode in the gateway agent data. The template's `backends` must allow where the agent runs (BACKEND, or `FILE`'s `sandbox.kind`); BACKEND is not given with `--from`. With `--sandbox openshell` it prints what is next: `idp-client`, `check-token` and `set-credential`, which makes the sandbox (§16a) |
 | `chain create NAME [--no-planner] [--supervised-snapshots]` | a chain of agents from the chain templates (§14a): `NAME-fix`, `NAME-plan` and `NAME-triage`, each created as `create --template` does with the next agent's name filled in and its place recorded, then the planner's `snapshots` promoted as `promote --despite-readiness` does, unless `--supervised-snapshots`. `--no-planner` leaves the planner out. Refused when delegation is off (no `/etc/mcp-gateway/servers.d/agents.yaml`), when one of the agents exists, or for a category not enabled; on an error, the agents it created are deleted again |
+| `chain planner NAME on\|off [--supervised-snapshots]` | the chain's planner in or out (§14a): triage's configuration and delegation permission name the next agent instead, its place records it; `on` creates the planner first where there is none (its snapshots promoted unless `--supervised-snapshots`, refused for an existing planner). `off` keeps the planner agent |
+| `chains` | the host's chains (§14a) as JSON, by name: their agents by role, the order the work is handed over in, and whether the planner is in it. Needs no root where the agents' files are readable |
 | `compare [NAME…] [--template TEMPLATE]` | each agent (all without names) against its template (§14a), as JSON: `[{"agent", "template", "recorded", "configuration"?: {"same", "diff"?}, "permissions"?: {"same", "added", "removed"}, "error"?}]`. `template` is the recorded one, or `--template`'s (one agent only); `recorded` whether it is the recorded one. `diff` is a line diff of both configurations as `apply-template` would leave them, comments left out and keys sorted: lines starting `- ` are the agent's, `+ ` the template's, two spaces both, `…` between parts. `added` and `removed` are the permissions applying the template's would add and remove, regardless of order. `error` says why there is no comparison (no template recorded or named, a template that cannot be used) |
 | `apply-template NAME [--template TEMPLATE] [--configuration] [--permissions]` | the template's configuration (as `edit` applies one) and/or permissions (as `permissions` sets them, refused as `create --template` is for a disabled category), both without either option, keeping what §14a lists; then records the template. Without `--template`, the recorded one |
 | `draft NAME [--template TEMPLATE] [BACKEND]` | a new agent's starting configuration on standard output: the template's, or a blank one, named `NAME`, with the model defaults (§14b). BACKEND is where it runs: `--sandbox systemd` (the default) or `--sandbox openshell` with `--openshell-driver container\|systemd` (default `container`), `--openshell-gateway NAME` (default `openshell`) and `--token-url URL` or `--static-token` (and `--gateway-config FILE`, as for `idp-client`). For OpenShell, `gateway.url` is mcp-gateway's `http.audience` and `gateway.oauth` the agent's OAuth client: `client_id` `agent-NAME`, the gateway's `http.scopes`, `token_url` from `--token-url` or, for a Keycloak issuer (`…/realms/<realm>`), its token endpoint (refused otherwise); `--static-token` leaves `oauth` out. Any `gateway.socket` goes, the `sandbox` line names the driver and gateway, comments stay, and the model endpoint is kept (a loopback one becomes the sandbox's name for the host, §16a). Refused when the template's `backends` do not allow it. Needs no root |

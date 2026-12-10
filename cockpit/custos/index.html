@@ -18,6 +18,7 @@
     <script src="agents.js" defer></script>
     <script src="policy.js" defer></script>
     <script src="audit.js" defer></script>
+    <script src="chains.js" defer></script>
     <script src="stop.js" defer></script>
     <script src="main.js" defer></script>
 </head>
@@ -48,6 +49,7 @@
         <button role="tab" data-tab="activity">Activity <span class="count" hidden></span></button>
         <button role="tab" data-tab="approvals">Approvals <span class="count count-warn" hidden></span></button>
         <button role="tab" data-tab="agents">Agents</button>
+        <button role="tab" data-tab="chains">Chains</button>
         <button role="tab" data-tab="policy">Policy</button>
         <button role="tab" data-tab="audit">Audit</button>
     </nav>
@@ -170,6 +172,21 @@
             <div id="agent-detail" hidden></div>
             <!-- The chat popup (#/agents/<name>/chat): fixed over the page, so last. -->
             <div id="chat-popup" class="card chat-popup" role="dialog" aria-labelledby="chat-popup-title" hidden></div>
+        </div>
+
+        <div id="tab-chains" class="tab" hidden>
+            <p class="muted">Agent chains (agent-admin chain create): the order the work is handed over in, whether
+            the planner is in it, and their recent runs. Switching the planner needs administrative access.</p>
+            <div id="chains"></div>
+            <section class="card">
+                <h2>Who may hand over to whom</h2>
+                <p class="muted">Each agent's permission to delegate (agents__delegate), as mcp-gateway enforces it,
+                chains or not.</p>
+                <table id="handoffs">
+                    <thead><tr><th>Agent</th><th>May hand over to</th><th>Gateway</th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </section>
         </div>
 
         <div id="tab-policy" class="tab" hidden>
