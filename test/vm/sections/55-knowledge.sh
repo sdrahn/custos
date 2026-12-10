@@ -40,8 +40,13 @@ check "journal: knowledge.proposed, written by the server's account" eventually 
 if enforcing; then
 	check "its file is labelled agent_knowledge_t" bash -c "ls -Z /var/lib/custos/knowledge/$id.json | grep -q agent_knowledge_t"
 fi
+# found_none <answer> <id>: the search answered, without an error, and
+# not with the learning <id>. The runtime hands the tool's output on in
+# JSON of its own, so it is not matched as it is.
+found_none() { summary_has "$1" "done:" && ! summary_has "$1" '"error"' && ! summary_has "$1" "${2:-no learning was stored}"; }
 s=$(run_activity kf "SEARCH custos-test.service")
-check "kf finds no learning that is only proposed" summary_has "$s" "done: []"
+check "kf finds no learning that is only proposed" found_none "$s" "$id"
+found_none "$s" "$id" || echo "    | kf: $(jq -r .summary <<<"$s" | head -c 400)"
 check "agent-admin knowledge approve" agent-admin knowledge approve "$id"
 check "journal: knowledge.decided by root" eventually 10 bash -c \
 	"journalctl -o json --all --no-pager --since '@$k_t0' AGENT_EVENT=knowledge.decided | jq -e 'select(.AGENT_KNOWLEDGE == \"$id\" and .AGENT_DECISION == \"approved\" and ._UID == \"0\")' >/dev/null"
@@ -53,7 +58,7 @@ check "kn is not offered search" summary_has "$s" "not offered: knowledge__searc
 check "a rejection needs a reason" not agent-admin knowledge reject "$id"
 check "agent-admin knowledge expire" agent-admin knowledge expire "$id" --reason "functional test"
 s=$(run_activity kf "SEARCH custos-test.service")
-check "expired, kf no longer finds it" summary_has "$s" "done: []"
+check "expired, kf no longer finds it" found_none "$s" "$id"
 if enforcing; then
 	k_avc=$(avc_since "$k_t0" | grep -E 'mcpsrv_knowledge_t|agent_knowledge_t|custos-knowled' || true)
 	check "no SELinux denial for the knowledge server" test -z "$k_avc"
