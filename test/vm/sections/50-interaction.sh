@@ -99,6 +99,27 @@ check "the gateway audited agents__delegate by agent-t2" eventually 10 gw_audit_
 d=$(run_activity t2 "DELEGATE t3 PROBE")
 check "delegating to an agent outside the permission is denied" not summary_has "$d" 'probe ok'
 check "the gateway audited the denial" eventually 10 gw_audit_has '.sub == "agent-t2" and .name == "delegate" and .effect == "deny"'
+# #384: a report handed over by reference, without waiting. t2 probes,
+# files its report and hands it to t1 with report {} (the chain's first,
+# its own) and wait false: its call answers at once, and t1 gets the
+# report as recorded, with origin.report naming it.
+agent-admin edit t2 --from "$(config t2 'custos-test, agents')" >/dev/null
+printf '%s\n' "- {server: agents, tool: delegate, read_only: true, args: {agent: '^t1\$'}}" "- {server: custos-test, tool: probe, read_only: true}" |
+	agent-admin permissions t2
+d=$(run_activity t2 "PROBE REPORT HANDOVER t1 SAW REPORT")
+hid=$(jq -r .id <<<"$d")
+check "t2 filed its report before handing over" json_ok "$d" '.report.summary == "The probe answers."'
+check "with wait false, t2's delegation answered at once: t1 is running" json_ok "$d" \
+	'[.calls[] | select(.tool == "agents__delegate")][0] | .state == "ok" and .delegated_to == "t1"'
+# The tool's answer reaches the model as JSON in the tool result: quoted.
+check "t2's answer says t1's activity is running" json_ok "$d" '.summary | test("state[^a-z]*running")'
+check "t1 recorded the report handed over, by reference" eventually 20 journal_has t1 invocation.start \
+	".AGENT_PARENT_ACTIVITY == \"$hid\" and .AGENT_REPORT_AGENT == \"t2\" and .AGENT_REPORT_ACTIVITY == \"$hid\""
+tid=$(journal t1 invocation.start | jq -r "select(.AGENT_PARENT_ACTIVITY == \"$hid\") | .AGENT_INVOCATION" | tail -n1)
+check "t1's activity has origin.report and worked from the recorded report" eventually 20 bash -c \
+	"$(declare -f api activity); activity t1 '$tid' | jq -e '.origin.report == {agent: \"t2\", activity: \"$hid\"} and .state == \"finished\" and (.summary | startswith(\"saw: The probe answers.\"))' >/dev/null"
+d=$(run_activity t2 "DELEGATE t1 SAW REPORT")
+check "without report, t1 is handed none" summary_has "$d" "saw no report"
 # A host from before 0.9.17: agents.yaml as 0.9.16 shipped it (the
 # bridge as the delegating agent's user) and an agent's user in
 # agent-clients. agent-admin delegation-setup replaces the copy and takes

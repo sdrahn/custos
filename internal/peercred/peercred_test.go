@@ -173,8 +173,8 @@ func TestGuardDelegator(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
-		if w.Code != tc.want || (tc.want == 200 && seen.Name != tc.as) {
-			t.Errorf("%s %s %q: %d as %q, want %d as %q", tc.c.Name, tc.path, tc.hdr, w.Code, seen.Name, tc.want, tc.as)
+		if w.Code != tc.want || (tc.want == 200 && (seen.Name != tc.as || seen.Bridged != (tc.c.Name == DelegateUser))) {
+			t.Errorf("%s %s %q: %d as %q (bridged %v), want %d as %q", tc.c.Name, tc.path, tc.hdr, w.Code, seen.Name, seen.Bridged, tc.want, tc.as)
 		}
 	}
 }
