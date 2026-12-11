@@ -22,7 +22,7 @@ before you commit the project meta.
 ## Setting up the OBS project
 
 The build needs `mcp-gateway-selinux`, which provides `mcp_gateway.if`
-for the SELinux module. It also needs `golang(API) >= 1.25`. Build
+for the SELinux module. It also needs `golang(API) >= 1.26`. Build
 mcp-gateway in the same project, or add a project that publishes it as
 a path for each repository:
 
@@ -55,7 +55,7 @@ a path for each repository:
 </project>
 ```
 
-If a repository lacks Go 1.25, add the project of the `go1.25` package
+If a repository lacks Go 1.26, add the project of the `go1.26` package
 (for example `devel:languages:go`) as a path. Do this for build only;
 the binaries are static apart from libc.
 
@@ -163,7 +163,7 @@ endpoint and the gateway's socket is needed.
   `mcp-gateway-selinux` installed), then run an agent in enforcing mode
   and resolve the AVC denials (`ausearch -m AVC -c agent-launcher`).
 - **Go version:** check that each target repository's `golang(API)`
-  satisfies `>= 1.25` (ADK Go 1.9 needs it), or add the path above.
+  satisfies `>= 1.26` (golang.org/x/net 0.64 needs it), or add the path above.
 - **Tests on the target:** `%check` runs the unit and end-to-end tests
   (scripted model, fake gateway). The functional tests
   (`custos-tests`) have not run on SLES 16 / Leap 16 yet: run

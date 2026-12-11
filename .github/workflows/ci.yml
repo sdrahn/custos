@@ -145,12 +145,12 @@ jobs:
           ref: ${{ env.GATEWAY_REF }}
           path: mcp-gateway
       - name: Go for the builds
-        # ADK Go needs Go 1.25: from devel:languages:go when Leap's is older.
+        # Go 1.26 (golang.org/x/net 0.64): from devel:languages:go when Leap's is older.
         run: |
-          if ! zypper -n in --no-recommends 'golang(API) >= 1.25' >/dev/null 2>&1; then
+          if ! zypper -n in --no-recommends 'golang(API) >= 1.26' >/dev/null 2>&1; then
             zypper -n ar -f https://download.opensuse.org/repositories/devel:/languages:/go/16.0/ go
             zypper -n --gpg-auto-import-keys ref
-            zypper -n in --no-recommends 'golang(API) >= 1.25'
+            zypper -n in --no-recommends 'golang(API) >= 1.26'
           fi
           go version
       - name: Build mcp-gateway's packages
