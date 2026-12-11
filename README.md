@@ -123,7 +123,7 @@ curl --unix-socket /tmp/pp.sock http://agent/v1/status
 
 ## Status
 
-Released: 0.9.18 (branch `release-0.9`; [CHANGELOG.md](CHANGELOG.md)). Main is 0.10.0 in development.
+Released: 0.9.18 (branch `release-0.9`), and 1.0.0-rc1, a release candidate (branch `release-1.0`; [CHANGELOG.md](CHANGELOG.md)). Main is 1.0.0 in development.
 
 | Part | State |
 |---|---|
