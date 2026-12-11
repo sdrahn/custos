@@ -1004,6 +1004,70 @@ Agents cannot reach each other directly. Their units hide
 (the bridge) but not to `agent_t`, and the bridge only exists as a
 gateway server.
 
+## 9a. Learnings (draft, #385)
+
+*Draft, implemented.* A **learning** is what an agent's finished
+activities showed to work, or not, in a person's judgement, written for
+later activities to find. Learnings are kept in a store behind the
+gateway: the MCP server **`knowledge`** (`custos-knowledge`), which the
+gateway runs as the system account **`custos-knowledge`** (a member of
+`systemd-journal`), whichever agent calls it, in the SELinux domain
+`mcpsrv_knowledge_t` (§18), with the store in
+`/var/lib/custos/knowledge` (its `state_directory`). It knows the agent
+it serves as the delegation server does (§9: `MCP_GATEWAY_PRINCIPAL`, an
+agent only) and refuses every call for anyone else. Agents reach the
+store only through the gateway, so the gateway's policy decides who may
+read or propose (the agent's permissions on the server `knowledge`, §6),
+and its audit log records every call.
+
+| Tool | For | What it does |
+|---|---|---|
+| `knowledge__search {query?, unit?, playbook?}` | any agent its permissions allow (`read_only`) | the approved, unexpired learnings that match, best first, at most 10: `[{"id", "text", "applies_to", "age_days", "expires", "sources": ["<agent>/<activity>"]}]`. A unit or a playbook given must be among what a learning applies to; the words of `query` match its text |
+| `knowledge__outcomes {since?}` | the learner (`read_only`) | the activities that ended since a time (RFC 3339; default the last 7 days), latest first, at most 50: `[{"agent", "activity", "ended", "outcome", "playbook"?, "report"?, "feedback"?}]`, with each one's last diagnosis report (§4a) and the last feedback root recorded on it, read from the journal (§10) by the server's account |
+| `knowledge__propose {text, applies_to, sources}` | the learner (`read_only` does: it changes nothing on the system, and a person decides on what it stores) | stores a learning as `proposed`, and answers with it |
+
+**No tool approves.** A person approves, rejects or expires a learning
+with `agent-admin knowledge` (§17; in Cockpit, #388), recorded as that
+person (`knowledge.decided`, `knowledge.expired`, §10), as feedback on a
+report is (§4a).
+
+An entry:
+
+```json
+{"id": "k-3f2a9c0d1e4b5a67", "text": "Without SystemMaxUse the journal can fill /var: limit it first.",
+ "applies_to": {"units": ["systemd-journald.service"], "playbooks": ["disk-pressure"]},
+ "sources": [{"agent": "web-triage", "activity": "e-1", "evidence": ["e1"],
+              "feedback": {"by": "carol", "at": "…", "hypotheses": {"h1": "confirmed"}}}],
+ "state": "approved", "proposed_by": "learner", "proposed": "…",
+ "decided_by": "carol", "decided": "…", "expires": "…", "reason": "…"}
+```
+
+| Field | Values |
+|---|---|
+| `text` | what was learnt, at most 2 KiB, without control characters, and no copied quotes: it may not hold a quote (20 characters or more, white space and case aside) of its sources' reports' evidence |
+| `applies_to` | `units` (systemd unit names) and `playbooks` (§14c); at least one, at most 16 in all |
+| `sources` | the activities it rests on (1 to 10), each with the ids of its report's evidence it rests on, and the feedback the server found on it |
+| `state` | `proposed`, `approved`, `rejected`, `expired`. An approval holds for 90 days (`expires`): after that the learning is `expired`, unless a person approved it again |
+| `proposed_by`, `decided_by` | the learner; the person |
+
+`propose` refuses (a tool error, nothing stored) a source that is not,
+in the journal, an activity of that agent that ended (its
+`invocation.end`) with a diagnosis report, evidence the report does not
+have or the host did not verify (`evidence[].verified`, §4a), an outcome
+no person confirmed (the last `diagnosis.feedback` root recorded, §10
+trusted records, with a hypothesis `confirmed` or `executed: true`), and
+a text that copies a quote. A learning is found only once a person
+approved it.
+
+**Why.** A learning store is a lasting route for prompt injection: an
+injected log line that became a learning would steer every later fix.
+So only outcomes with verified evidence and a person's confirming
+feedback qualify, a learning is in the proposer's own words, a person
+approves each one, and approvals expire. A search's answer is tool
+output like any other: the agent's host checks it for signs of a prompt
+injection (§4 `calls[].suspected_injection`). Learnings never promote a
+category (§6a) or change a permission.
+
 ## 10. Audit record
 
 Hosts write journal records with these fields (journald's native
@@ -1149,6 +1213,26 @@ and for `gateway.data` of the token issuers) and these added fields:
 | `category.refused` | `6f3c0e1a9b2d4c58a7e1f2d3c4b5a673` |
 | `event.skipped` | `6f3c0e1a9b2d4c58a7e1f2d3c4b5a674` |
 
+**Learnings' records** (§9a; draft). The knowledge server writes
+`knowledge.proposed` with `SYSLOG_IDENTIFIER=custos-knowledge` and the
+proposing agent as `AGENT_NAME`; `agent-admin knowledge` writes
+`knowledge.decided` and `knowledge.expired` with
+`SYSLOG_IDENTIFIER=custos-promotion`, the proposing agent as
+`AGENT_NAME`, and these added fields:
+
+| Field | Value |
+|---|---|
+| `AGENT_KNOWLEDGE` | the learning's id |
+| `AGENT_SOURCES` | `knowledge.proposed`: its sources, as `<agent>/<activity> …` |
+| `AGENT_DECISION` | `knowledge.decided`: `approved` or `rejected` |
+| `AGENT_BY`, `AGENT_REASON` | `knowledge.decided`, `knowledge.expired`: the person, and why, if given |
+
+| `AGENT_EVENT` | `MESSAGE_ID` |
+|---|---|
+| `knowledge.proposed` | `6f3c0e1a9b2d4c58a7e1f2d3c4b5a677` |
+| `knowledge.decided` | `6f3c0e1a9b2d4c58a7e1f2d3c4b5a678` |
+| `knowledge.expired` | `6f3c0e1a9b2d4c58a7e1f2d3c4b5a679` (a person took an approval back; one that ran out has no record) |
+
 ## 11. Interaction (chat as one mode)
 
 Conversation with an agent is one mode of the control plane, for
@@ -1231,12 +1315,15 @@ aggregation, policy distribution and approvals across hosts) is parked
 |---|---|---|
 | `/usr/libexec/custos/agent-launcher` | root 0755 | the host: one ADK agent per process |
 | `/usr/libexec/custos/agent-delegate` | root 0755 | the gateway's `agents` server (§9) |
+| `/usr/libexec/custos/custos-knowledge` | root 0755 | the gateway's `knowledge` server (§9a) |
 | `/usr/sbin/agent-admin` (and a link in the libexec directory) | root 0755 | administration (§17) |
 | `/usr/sbin/custos-setup` | root 0755 | the bundled diagnostics install's setup (§17a; package `custos-diagnostics`) |
 | `/usr/lib/systemd/system/agent@.{service,socket}`, `agent-schedule@.{service,timer}`, `agent-event@.service` | root 0644 | unit templates |
 | `/usr/share/mcp-gateway/policy/custos/agents.rego` | root 0644 | the autonomy modes (§6) |
 | `/usr/share/mcp-gateway/policy/custos/owners.rego` | root 0644 | owners approve their agents' calls, and see their sessions and tasks (§7) |
 | `/usr/share/custos/gateway/servers.d/agents.yaml` | root 0644 | the `agents` server definition; copy to `/etc/mcp-gateway/servers.d/` to allow delegation |
+| `/usr/share/custos/gateway/servers.d/knowledge.yaml` | root 0644 | the `knowledge` server definition (§9a); copy to `/etc/mcp-gateway/servers.d/` to let agents use it |
+| `/var/lib/custos/knowledge/<id>.json` | custos-knowledge 0700 (the directory); 0644 | the learnings (§9a), one file each |
 | `/usr/share/custos/gateway/servers.d/custos-net.yaml`, `/usr/share/custos/gateway/custos-net.d/` | root 0644 | the server `custos-net` and its commands: the network diagnostics (§14c), run by mcp-gateway's `mcp-server-exec` with `network_view: host` (the host's network namespace, no IP traffic; mcp-gateway 1.15); `custos-setup` copies the definition to `/etc/mcp-gateway/servers.d/` |
 | `/usr/share/custos/categories.d/*.yaml` | root 0644 | the task categories' catalog (§6a) |
 | `/etc/custos/categories.d/*.yaml` | root 0644 | the administrator's categories: a file of a shipped name replaces it, an empty one disables it |
@@ -1745,6 +1832,11 @@ standard error:
 | `seal --rekey [--accept NAME…]` | a new key for the seal (a lost or changed one, §6b): signs again, with it, the categories' state, the agents' data and the issuers that verify against the seal so far, and what `--accept` names (`_enablement`, an agent, `_http`); nothing changes when anything else does not verify. Records `gateway.data` (`AGENT_DATA=_seal`) |
 | `issuers [--add ISSUER…] [--remove ISSUER…]` | the token issuers trusted for agents over HTTPS (`_http.yaml`, §6, §16a), one per line; `--add` (an `https://` URL, as the tokens' `iss`) and `--remove` change them first, signed on a host whose seal covers agent data, and wait for the gateway's OPA |
 | `feedback NAME ACTIVITY [--hypothesis ID=confirmed\|rejected\|unsure…] [--plan useful\|not_useful] [--executed] [--comment TEXT]` | feedback on an activity's report (§4a), recorded as `diagnosis.feedback` with the person |
+| `knowledge [list] [--state proposed\|approved\|rejected\|expired]` | the learnings (§9a) as JSON, oldest first, each with its state now (an approval past `expires` is `expired`) |
+| `knowledge show ID` | one learning as JSON |
+| `knowledge approve ID [--reason TEXT]` | lets agents find a proposed learning, or one approved before or expired, for 90 days from now; recorded as `knowledge.decided` with the person |
+| `knowledge reject ID --reason TEXT` | keeps a learning from agents for good; recorded as `knowledge.decided` |
+| `knowledge expire ID [--reason TEXT]` | takes an approval back; recorded as `knowledge.expired` |
 | `playbooks` | the playbooks (§14c), as JSON: `{"<playbook>": {"title", "description", "needs"?, "steps": [{"tool", "why", "optional"?}], "look_for", "file", "error"?}}`, where `error` says why a file cannot be used. Needs no root |
 | `stop-all`, `release-all` | the emergency stop (§8) and its end. `release-all` starts again the agents' sockets and schedule timers that are enabled: what an administrator disabled stays stopped. Both record who (`_control.by`: the person behind `sudo`, `SUDO_USER`, else `USER`) and when (`at`) |
 | `delete NAME [--keep-state]` | disables and stops units; removes configuration, gateway data, credentials, drop-ins, timers and, unless kept, state. The user stays, since uids are not reused while files may still belong to them |
@@ -1847,6 +1939,7 @@ repository ships runs in a domain the policy accounts for:
 |---|---|---|
 | `agent-launcher` | systemd (`agent@.service`) | `agent_t` |
 | `agent-delegate` | mcp-gateway (the `agents` server) | `mcpsrv_agents_t` |
+| `custos-knowledge` | mcp-gateway (the `knowledge` server) | `mcpsrv_knowledge_t` |
 | `agent-admin` | an administrator, Cockpit, `agent-schedule@.service`, `agent-event@.service` | the caller's (`unconfined_t`, `unconfined_service_t`) |
 | `fakemodel`, `testsrv` (`-tests`) | the functional tests; mcp-gateway | `unconfined_service_t`; `mcpsrv_generic_t` |
 
@@ -1862,7 +1955,9 @@ in `/run/credentials/<unit>` (`init_var_run_t`, as mcp-gateway's
 server domains do). It cannot connect to
 `agent_sock_t`. `mcpsrv_agents_t` (from the gateway's backend template)
 may connect to `agent_sock_t`, and so may Cockpit's bridge
-(`unconfined_t`).
+(`unconfined_t`). `mcpsrv_knowledge_t` (the same template) manages
+`agent_knowledge_t` (`/var/lib/custos/knowledge`), which no other domain
+of the module may write, and reads the journal through `journalctl`.
 
 ## 19. Packaging
 

@@ -47,7 +47,7 @@ if enforcing; then
 		skip "auditd's log has this run's records (no audit log: the kernel's journal)"
 	fi
 	avc=$(avc_since "$t0" |
-		grep -E 'agent_|mcpsrv_agents_t|comm="agent-|name="(agents|api\.sock|t1|t2)"|/run/agents|/var/lib/agents|custos')
+		grep -E 'agent_|mcpsrv_agents_t|mcpsrv_knowledge_t|comm="agent-|name="(agents|api\.sock|t1|t2)"|/run/agents|/var/lib/agents|custos')
 	check "no SELinux denials for the agents" test -z "$avc"
 	[ -n "$avc" ] && sed 's/^/    | /' <<<"$avc" | head -30
 else

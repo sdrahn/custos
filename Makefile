@@ -19,7 +19,7 @@ OPA        ?= opa
 GATEWAY_POLICY ?= $(DATADIR)/mcp-gateway/policy
 
 LDFLAGS := -X github.com/sdrahn/custos/internal/launcher.Version=$(VERSION)
-BINS := agent-launcher agent-admin agent-delegate agent-openshell-relay custos-setup
+BINS := agent-launcher agent-admin agent-delegate agent-openshell-relay custos-setup custos-knowledge
 # The functional tests' helpers (package custos-tests).
 TESTBINS := fakemodel testsrv testidp secondhost
 
@@ -73,7 +73,7 @@ selinux/custos.pp: selinux/custos.te selinux/custos.fc
 
 install: build
 	install -d $(DESTDIR)$(LIBEXECDIR)/custos
-	install -m 0755 bin/agent-launcher bin/agent-delegate bin/agent-openshell-relay $(DESTDIR)$(LIBEXECDIR)/custos/
+	install -m 0755 bin/agent-launcher bin/agent-delegate bin/agent-openshell-relay bin/custos-knowledge $(DESTDIR)$(LIBEXECDIR)/custos/
 	install -d $(DESTDIR)$(SBINDIR)
 	install -m 0755 bin/agent-admin $(DESTDIR)$(SBINDIR)/agent-admin
 	install -m 0755 bin/custos-setup $(DESTDIR)$(SBINDIR)/custos-setup
@@ -91,6 +91,7 @@ install: build
 	install -D -m 0644 gateway/policy/_control.yaml $(DESTDIR)$(SYSCONFDIR)/mcp-gateway/policy/agents/_control.yaml
 	install -D -m 0644 gateway/policy/_http.yaml $(DESTDIR)$(SYSCONFDIR)/mcp-gateway/policy/agents/_http.yaml
 	install -D -m 0644 gateway/servers.d/agents.yaml $(DESTDIR)$(DATADIR)/custos/gateway/servers.d/agents.yaml
+	install -D -m 0644 gateway/servers.d/knowledge.yaml $(DESTDIR)$(DATADIR)/custos/gateway/servers.d/knowledge.yaml
 	install -D -m 0644 gateway/servers.d/custos-net.yaml $(DESTDIR)$(DATADIR)/custos/gateway/servers.d/custos-net.yaml
 	install -D -m 0644 gateway/custos-net.d/network.yaml $(DESTDIR)$(DATADIR)/custos/gateway/custos-net.d/network.yaml
 	install -D -m 0644 examples/patch-pilot/agent.yaml $(DESTDIR)$(DATADIR)/custos/examples/patch-pilot/agent.yaml

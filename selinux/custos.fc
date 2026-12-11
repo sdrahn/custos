@@ -1,5 +1,7 @@
 /usr/libexec/custos/agent-launcher	--	gen_context(system_u:object_r:agent_exec_t,s0)
 /usr/libexec/custos/agent-delegate	--	gen_context(system_u:object_r:mcpsrv_agents_exec_t,s0)
+/usr/libexec/custos/custos-knowledge	--	gen_context(system_u:object_r:mcpsrv_knowledge_exec_t,s0)
+/var/lib/custos/knowledge(/.*)?		gen_context(system_u:object_r:agent_knowledge_t,s0)
 /etc/custos(/.*)?			gen_context(system_u:object_r:agent_conf_t,s0)
 /var/lib/agents(/.*)?				gen_context(system_u:object_r:agent_var_lib_t,s0)
 /run/agents(/.*)?				gen_context(system_u:object_r:agent_runtime_t,s0)

@@ -328,3 +328,20 @@ func TestScriptHandover(t *testing.T) {
 		t.Errorf("callee without a report: %+v", a)
 	}
 }
+
+// SEARCH and PROPOSE (#385): the knowledge server's tools.
+func TestScriptKnowledge(t *testing.T) {
+	m := &Model{Prefix: "custos-test"}
+	s := m.Respond(req("SEARCH custos-test.service", "knowledge__search"))
+	if len(s.ToolCalls) != 1 || s.ToolCalls[0].Function.Name != "knowledge__search" || s.ToolCalls[0].Function.Arguments != `{"unit":"custos-test.service"}` {
+		t.Errorf("search: %+v", s)
+	}
+	p := m.Respond(req("PROPOSE kl e-1", "knowledge__propose"))
+	if len(p.ToolCalls) != 1 || p.ToolCalls[0].Function.Name != "knowledge__propose" ||
+		!strings.Contains(p.ToolCalls[0].Function.Arguments, `"sources":[{"activity":"e-1","agent":"kl","evidence":["e1"]}]`) {
+		t.Errorf("propose: %+v", p)
+	}
+	if a := m.Respond(req("SEARCH custos-test.service")); a.Content == nil || *a.Content != "not offered: knowledge__search" {
+		t.Errorf("not offered: %+v", a)
+	}
+}

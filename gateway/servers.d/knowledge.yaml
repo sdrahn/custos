@@ -1,0 +1,30 @@
+# mcp-gateway server definition: the learnings' store (Custos
+# CONTRACT.md §9a). Installed as
+# /usr/share/custos/gateway/servers.d/knowledge.yaml; link or copy it to
+# /etc/mcp-gateway/servers.d/ to let agents use it.
+#
+# Its tools are governed like any other: an agent finds approved
+# learnings where its permissions say so, and only a learner reads
+# outcomes and proposes, e.g.
+#   - {server: knowledge, tool: search, read_only: true}
+#   - {server: knowledge, tool: outcomes, read_only: true}   # the learner
+#   - {server: knowledge, tool: propose, read_only: true}    # the learner
+# (agent-admin permissions NAME). propose changes nothing on the system:
+# it stores a proposal, and no tool approves one. A person does, with
+# agent-admin knowledge.
+version: 1
+name: knowledge
+command: ["/usr/libexec/custos/custos-knowledge"]
+selinux_type: mcpsrv_knowledge_t
+isolation: principal
+network: false
+# One account for every agent, which owns the learnings and reads the
+# journal (systemd-journal) for outcomes and a proposal's sources. The
+# gateway tells the server whom it serves (MCP_GATEWAY_PRINCIPAL), as the
+# delegation server's.
+run_as: custos-knowledge
+discovery: shared
+sandbox:
+  # /var/lib/custos/knowledge, writable in the read-only system the
+  # instances see.
+  state_directory: custos/knowledge
