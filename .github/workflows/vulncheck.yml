@@ -20,10 +20,9 @@ permissions:
   contents: read
 
 env:
-  # The last govulncheck that builds with Go 1.25 (1.8 needs Go 1.26); to
-  # be moved with go.mod's Go version. The database it reads is always
-  # the current one.
-  GOVULNCHECK: golang.org/x/vuln/cmd/govulncheck@v1.7.0
+  # A govulncheck that builds with go.mod's Go version (1.26); to be
+  # moved with it. The database it reads is always the current one.
+  GOVULNCHECK: golang.org/x/vuln/cmd/govulncheck@v1.8.0
 
 jobs:
   govulncheck:
@@ -33,7 +32,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          # The current Go, not go.mod's 1.25: the packages are built
+          # The current Go, not go.mod's 1.26: the packages are built
           # with the distribution's Go, which gets its security fixes
           # there. What the standard library has fixed upstream is the
           # distribution's to carry, not a finding against Custos.

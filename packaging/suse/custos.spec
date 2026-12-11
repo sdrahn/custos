@@ -21,7 +21,7 @@ URL:            https://github.com/sdrahn/custos
 Source0:        %{name}-%{version}.tar.gz
 Source1:        vendor.tar.gz
 Source99:       %{name}-rpmlintrc
-BuildRequires:  golang(API) >= 1.25
+BuildRequires:  golang(API) >= 1.26
 BuildRequires:  make
 BuildRequires:  pkgconfig(systemd)
 BuildRequires:  sysuser-tools

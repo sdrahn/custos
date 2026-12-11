@@ -99,7 +99,7 @@ open items.
 
 ## Development
 
-Requirements: Go ≥ 1.25. For the policy tests: `opa` and a checkout of
+Requirements: Go ≥ 1.26. For the policy tests: `opa` and a checkout of
 mcp-gateway.
 
 ```bash
