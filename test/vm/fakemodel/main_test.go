@@ -345,3 +345,41 @@ func TestScriptKnowledge(t *testing.T) {
 		t.Errorf("not offered: %+v", a)
 	}
 }
+
+// LEARN (#386): outcomes, then a proposal from the first outcome a person
+// confirmed with no learning yet, however the runtime wraps the result.
+func TestScriptLearn(t *testing.T) {
+	m := &Model{Prefix: "custos-test"}
+	report := `{"evidence":[{"id":"e1","verified":true},{"id":"e2","verified":false}]}`
+	outcomes := `[` +
+		`{"agent":"kl","activity":"e-4","report":` + report + `},` + // no feedback
+		`{"agent":"kl","activity":"e-3","report":` + report + `,"feedback":{"hypotheses":{"h1":"rejected"}}},` +
+		`{"agent":"kl","activity":"e-2","report":` + report + `,"feedback":{"executed":true},"learning":"k-0123456789abcdef"},` +
+		`{"agent":"kl","activity":"e-1","report":` + report + `,"feedback":{"hypotheses":{"h1":"confirmed"}}}]`
+	wrapped, _ := json.Marshal(map[string]any{"content": []any{map[string]any{"type": "text", "text": outcomes}}})
+	for what, result := range map[string]string{"as it is": outcomes, "wrapped": string(wrapped)} {
+		r := req("LEARN", "knowledge__outcomes", "knowledge__propose")
+		o := m.Respond(r)
+		if len(o.ToolCalls) != 1 || o.ToolCalls[0].Function.Name != "knowledge__outcomes" {
+			t.Fatalf("%s: first %+v", what, o)
+		}
+		r.Messages = append(r.Messages, o, message{Role: "tool", ToolCallID: o.ToolCalls[0].ID, Content: &result})
+		p := m.Respond(r)
+		if len(p.ToolCalls) != 1 || p.ToolCalls[0].Function.Name != "knowledge__propose" ||
+			!strings.Contains(p.ToolCalls[0].Function.Arguments, `"sources":[{"activity":"e-1","agent":"kl","evidence":["e1"]}]`) {
+			t.Errorf("%s: %+v", what, p)
+		}
+	}
+	// Nothing confirmed, or nothing at all: no proposal.
+	for _, result := range []string{`[{"agent":"kl","activity":"e-4","report":` + report + `}]`, `[]`, `{"error":"Tool execution failed"}`} {
+		r := req("LEARN", "knowledge__outcomes", "knowledge__propose")
+		o := m.Respond(r)
+		r.Messages = append(r.Messages, o, message{Role: "tool", ToolCallID: o.ToolCalls[0].ID, Content: &result})
+		if p := m.Respond(r); len(p.ToolCalls) != 0 || p.Content == nil || !strings.HasPrefix(*p.Content, "nothing to propose") {
+			t.Errorf("%s: %+v", result, p)
+		}
+	}
+	if a := m.Respond(req("LEARN")); a.Content == nil || *a.Content != "not offered: knowledge__outcomes" {
+		t.Errorf("not offered: %+v", a)
+	}
+}

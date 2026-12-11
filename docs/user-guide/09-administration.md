@@ -94,6 +94,7 @@ envelope for promoting them. Templates are in
 | `health-check` | any | supervised | the bundled diagnostics agent: runs the diagnostic playbooks ([below](#playbooks)) daily (failed units, disk pressure, journal errors) and weekly (update status), and any of them on request; reports findings, likely causes with its confidence and the output they rest on, and a remediation plan for you | none: read-only permissions in `diagnostics`, so it also runs on a diagnostics-only host ([chapter 6](06-permissions-and-modes.md#diagnostics-only)) |
 | `triage` | any | advisory | looks into a problem you describe: failed units and their logs, disk space, updates, snapshots, the firewall; reports the likely cause and next steps | none |
 | `exposure-watch` | any | advisory | reports the firewall's zones, the services they allow and the running services, weekly | none |
+| `learner` | any | advisory | reads the activities that ended, with their reports and your feedback, and proposes what held up as learnings ([below](#learnings)); daily | none: read-only permissions on the server `knowledge` in `diagnostics`; a learning counts only once you approve it |
 | `service-doctor` | any | supervised | finds failed or flapping units, works out why from their logs, restarts or reloads them; hourly report | start, restart, reload: `config-lifecycle`; stop, disable: an approval every time |
 | `patch-pilot` | classic | supervised | lists the updates, takes a snapper snapshot, installs them with zypp one package at a time; a report on working days | install and snapshot: `patch-errata`; restart a service: `config-lifecycle` |
 | `patch-pilot-transactional` | transactional | supervised | updates an immutable system into a new snapshot with mcp-server-tukit; a report on working days | update, clean up: `patch-errata`; reboot, apply, rollback: an approval every time |
@@ -651,12 +652,21 @@ and give the agents the permissions, as for any server:
 - {server: knowledge, tool: propose, read_only: true}    # the learner: propose a learning
 ```
 
-A learner proposes a learning from finished activities. Each one it
-rests on must have a diagnosis report whose cited evidence Custos
+A learner proposes a learning from finished activities: an agent made
+from the template `learner`, which does it once a day and changes
+nothing.
+
+```bash
+agent-admin create learner --template learner
+```
+
+Each activity a learning rests on must have a diagnosis report whose cited evidence Custos
 verified, and your feedback confirming it: a hypothesis `confirmed`, or
 `--executed` ([above](#reports)). A learning is in the learner's own
 words: one that copies a quote of those reports is refused, as a log
-line that injects instructions could otherwise become a lasting one.
+line that injects instructions could otherwise become a lasting one. An
+activity backs one learning only: the learner sees it again on each run
+for a week, and you are asked once, whatever you decided.
 
 Then you decide:
 
