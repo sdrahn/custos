@@ -1023,7 +1023,7 @@ and its audit log records every call.
 | Tool | For | What it does |
 |---|---|---|
 | `knowledge__search {query?, unit?, playbook?}` | any agent its permissions allow (`read_only`) | the approved, unexpired learnings that match, best first, at most 10: `[{"id", "text", "applies_to", "age_days", "expires", "sources": ["<agent>/<activity>"]}]`. A unit or a playbook given must be among what a learning applies to; the words of `query` match its text |
-| `knowledge__outcomes {since?}` | the learner (`read_only`) | the activities that ended since a time (RFC 3339; default the last 7 days), latest first, at most 50: `[{"agent", "activity", "ended", "outcome", "playbook"?, "report"?, "feedback"?}]`, with each one's last diagnosis report (§4a) and the last feedback root recorded on it, read from the journal (§10) by the server's account |
+| `knowledge__outcomes {since?}` | the learner (`read_only`) | the activities that ended since a time (RFC 3339; default the last 7 days), latest first, at most 50: `[{"agent", "activity", "ended", "outcome", "playbook"?, "report"?, "feedback"?, "learning"?}]`, with each one's last diagnosis report (§4a) and the last feedback root recorded on it, read from the journal (§10) by the server's account, and the id of the learning that already rests on it (#386) |
 | `knowledge__propose {text, applies_to, sources}` | the learner (`read_only` does: it changes nothing on the system, and a person decides on what it stores) | stores a learning as `proposed`, and answers with it |
 
 **No tool approves.** A person approves, rejects or expires a learning
@@ -1055,9 +1055,16 @@ in the journal, an activity of that agent that ended (its
 `invocation.end`) with a diagnosis report, evidence the report does not
 have or the host did not verify (`evidence[].verified`, §4a), an outcome
 no person confirmed (the last `diagnosis.feedback` root recorded, §10
-trusted records, with a hypothesis `confirmed` or `executed: true`), and
-a text that copies a quote. A learning is found only once a person
-approved it.
+trusted records, with a hypothesis `confirmed` or `executed: true`), a
+source another learning already rests on, whatever its state (each
+outcome is proposed once, however often a scheduled learner sees it in
+`outcomes`; #386), and a text that copies a quote. A learning is found
+only once a person approved it.
+
+The template `learner` (§14a, #386) is such an agent: `advisory`, with
+`outcomes`, `propose` and `search` read-only in the category
+`diagnostics` (so it runs on a diagnostics-only host, §6b), and a daily
+schedule. It changes nothing; what it proposes waits for a person.
 
 **Why.** A learning store is a lasting route for prompt injection: an
 injected log line that became a learning would steer every later fix.

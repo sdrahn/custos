@@ -62,6 +62,10 @@ var knownTools = map[string]struct{ read, change []string }{
 	"storage": {
 		read: []string{"storage_devices", "device_health", "btrfs_device_stats", "btrfs_scrub_status"},
 	},
+	// Custos's server knowledge (custos-knowledge, CONTRACT.md §9a):
+	// propose stores a learning for a person to decide on and changes
+	// nothing on the system, so it is read-only, as the contract says.
+	"knowledge":  {read: []string{"search", "outcomes", "propose"}},
 	"exec":       {}, // from the shipped exec.d files (init)
 	"custos-net": {}, // from gateway/custos-net.d (init)
 }
@@ -453,6 +457,59 @@ func TestHealthCheckTemplate(t *testing.T) {
 	}
 	if err := Create(a, "pp", "patch-pilot", ""); err == nil {
 		t.Error("patch-pilot created on a diagnostics-only host")
+	}
+}
+
+// learner (#386): advisory, so it is never allowed a change; only the
+// server knowledge, read-only in diagnostics, so it runs on a
+// diagnostics-only host; outcomes and propose, which a learner needs,
+// and a daily schedule. A person approves what it proposes.
+func TestLearnerTemplate(t *testing.T) {
+	src := admintest.Repo("templates/learner")
+	perms := readPerms(t, filepath.Join(src, "permissions.yaml"))
+	var tools []string
+	for _, p := range perms {
+		if p["server"] != "knowledge" || p["read_only"] != true || p["category"] != admin.Diagnostics || p["autonomous"] != nil {
+			t.Errorf("not the knowledge server's, read-only in diagnostics: %v", p)
+		}
+		tools = append(tools, p["tool"].(string))
+	}
+	slices.Sort(tools)
+	if !slices.Equal(tools, []string{"outcomes", "propose", "search"}) {
+		t.Errorf("tools %v", tools)
+	}
+	cfg, err := config.Load(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Schedules) != 1 || cfg.Schedules[0].Prompt == "" {
+		t.Errorf("schedules %+v", cfg.Schedules)
+	}
+	for _, w := range []string{"knowledge__outcomes", "knowledge__propose", "confirm", "own words"} {
+		if !strings.Contains(cfg.Instruction, w) {
+			t.Errorf("instruction: no %q", w)
+		}
+	}
+
+	a, _ := withTemplates(t)
+	l, err := List(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tm := l.Templates["learner"]; tm.Mode != "advisory" || tm.Chain != "" {
+		t.Errorf("learner: mode %s, chain %q", tm.Mode, tm.Chain)
+	}
+	mem := &journal.Memory{}
+	a.Journal = func(string) journal.Logger { return mem }
+	if err := a.InitDiagnosticsOnly("setup"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Create(a, "learner", "learner", ""); err != nil {
+		t.Fatalf("on a diagnostics-only host: %v", err)
+	}
+	d, _ := a.ReadGateway("learner")
+	if d.Mode != "advisory" || len(d.Permissions) != len(perms) {
+		t.Errorf("gateway data: %s, %d permissions", d.Mode, len(d.Permissions))
 	}
 }
 

@@ -1,0 +1,7 @@
+# The learner template's permissions (CONTRACT.md §14a, §9a): the server
+# knowledge's tools, read-only in the task category diagnostics. propose
+# changes nothing on the system: it stores a learning as proposed, and a
+# person decides on it (agent-admin knowledge). No tool approves.
+- {server: knowledge, tool: outcomes, read_only: true, category: diagnostics}
+- {server: knowledge, tool: propose, read_only: true, category: diagnostics}
+- {server: knowledge, tool: search, read_only: true, category: diagnostics}

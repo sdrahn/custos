@@ -153,10 +153,31 @@ type Outcome struct {
 	Playbook string              `json:"playbook,omitempty"`
 	Report   json.RawMessage     `json:"report,omitempty"`
 	Feedback *knowledge.Feedback `json:"feedback,omitempty"`
+	// Learning is the learning the activity is already a source of, in
+	// whatever state: propose refuses it as a source again.
+	Learning string `json:"learning,omitempty"`
+}
+
+// learnings maps each source activity (agent/activity) to the learning
+// that rests on it, of every state: an outcome is proposed once, however
+// often a scheduled learner sees it.
+func (s *Server) learnings() (map[string]string, error) {
+	es, err := s.Store.List()
+	if err != nil {
+		return nil, fmt.Errorf("reading the learnings: %w", err)
+	}
+	m := map[string]string{}
+	for _, e := range es {
+		for _, src := range e.Sources {
+			m[src.Agent+"/"+src.Activity] = e.ID
+		}
+	}
+	return m, nil
 }
 
 // Outcomes is the activities that ended since a time, latest first, with
-// their last report and the last feedback root recorded on it.
+// their last report, the last feedback root recorded on it and the
+// learning that already rests on it.
 func (s *Server) Outcomes(a OutcomesArgs) ([]Outcome, error) {
 	since := s.now().Add(-OutcomesSince)
 	if a.Since != "" {
@@ -199,6 +220,10 @@ func (s *Server) Outcomes(a OutcomesArgs) ([]Outcome, error) {
 			}
 		}
 	}
+	learnt, err := s.learnings()
+	if err != nil {
+		return nil, err
+	}
 	out := []Outcome{}
 	for i := len(order) - 1; i >= 0 && len(out) < MaxOutcomes; i-- {
 		o := ends[order[i]]
@@ -207,6 +232,7 @@ func (s *Server) Outcomes(a OutcomesArgs) ([]Outcome, error) {
 			o.Playbook = r["AGENT_PLAYBOOK"]
 		}
 		o.Feedback = feedback[order[i]]
+		o.Learning = learnt[order[i]]
 		out = append(out, *o)
 	}
 	return out, nil
@@ -244,8 +270,9 @@ type SourceArg struct {
 // Propose stores a learning as proposed, for a person to decide. It
 // refuses a source the journal does not have as a finished activity with
 // a report whose cited evidence the host verified and root's feedback
-// confirming it (a hypothesis confirmed, or the plan carried out), and a
-// text that copies a quote of those reports.
+// confirming it (a hypothesis confirmed, or the plan carried out), a
+// source another learning already rests on, and a text that copies a
+// quote of those reports.
 func (s *Server) Propose(a ProposeArgs) (knowledge.Entry, error) {
 	if s.Agent == "" {
 		return knowledge.Entry{}, s.Why
@@ -257,6 +284,15 @@ func (s *Server) Propose(a ProposeArgs) (knowledge.Entry, error) {
 	text := strings.TrimSpace(a.Text)
 	if err := knowledge.Check(text, a.AppliesTo, sources); err != nil {
 		return knowledge.Entry{}, err
+	}
+	learnt, err := s.learnings()
+	if err != nil {
+		return knowledge.Entry{}, err
+	}
+	for _, src := range sources {
+		if id := learnt[src.Agent+"/"+src.Activity]; id != "" {
+			return knowledge.Entry{}, fmt.Errorf("sources: activity %s of %s is already the source of the learning %s: each outcome is proposed once", src.Activity, src.Agent, id)
+		}
 	}
 	var quotes []string
 	for i := range sources {
@@ -375,7 +411,7 @@ func (s *Server) MCP(version string) *mcp.Server {
 	mcp.AddTool(m, &mcp.Tool{
 		Name: "outcomes",
 		Description: "The activities of this host's agents that ended since a time, latest first, each with its diagnosis report " +
-			"and a person's feedback on it, if any: what a learner learns from.",
+			"and a person's feedback on it, if any, and the learning that already rests on it: what a learner learns from.",
 		Annotations: ro,
 	}, func(_ context.Context, _ *mcp.CallToolRequest, a OutcomesArgs) (*mcp.CallToolResult, any, error) {
 		if s.Agent == "" {
@@ -387,7 +423,8 @@ func (s *Server) MCP(version string) *mcp.Server {
 		Name: "propose",
 		Description: "Propose a learning for a person to approve: what was learnt, in your own words, about which units or " +
 			"playbooks, resting on finished activities whose report a person confirmed (a hypothesis confirmed, or the plan " +
-			"carried out) and on verified evidence of those reports. It is found by search only once a person approved it.",
+			"carried out) and on verified evidence of those reports. Each outcome backs one learning only. It is found by search " +
+			"only once a person approved it.",
 		Annotations: &mcp.ToolAnnotations{OpenWorldHint: ptr(false), DestructiveHint: ptr(false), IdempotentHint: false},
 	}, func(_ context.Context, _ *mcp.CallToolRequest, a ProposeArgs) (*mcp.CallToolResult, any, error) {
 		return answer(s.Propose(a))

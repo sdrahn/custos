@@ -1,7 +1,9 @@
 # Learnings (CONTRACT.md §9a, #385): the gateway's server knowledge, run
 # as custos-knowledge in mcpsrv_knowledge_t. A learner (kl) proposes from
 # an outcome root confirmed; only approved learnings are found (kf); an
-# agent without the permission (kn) is denied; SELinux denies nothing.
+# agent without the permission (kn) is denied; an agent made from the
+# template learner (kt, #386) proposes from a confirmed outcome only, and
+# once; SELinux denies nothing.
 
 section Learnings
 k_t0=$(date +%s)
@@ -59,6 +61,30 @@ check "a rejection needs a reason" not agent-admin knowledge reject "$id"
 check "agent-admin knowledge expire" agent-admin knowledge expire "$id" --reason "functional test"
 s=$(run_activity kf "SEARCH custos-test.service")
 check "expired, kf no longer finds it" found_none "$s" "$id"
+# The template learner (#386): an agent made from it, with the fake
+# model, proposes from an outcome root confirmed, nothing from one without
+# feedback, and each outcome once.
+agent-admin delete kt >/dev/null 2>&1
+check "agent-admin create kt --template learner" bash -c \
+	"sed -e 's/^name: .*/name: kt/' -e 's/qwen3-32b/fake/' -e 's#http://127.0.0.1:8000/v1#http://127.0.0.1:8008/v1#' \
+	 /usr/share/custos/templates/learner/agent.yaml | agent-admin create kt --template learner --from -"
+check "the gateway lets kt read the outcomes and propose" eventually 20 bash -c \
+	"$(declare -f opa_decision opa_effect); [ \"\$(opa_effect kt outcomes knowledge)\" = allow ] && [ \"\$(opa_effect kt propose knowledge)\" = allow ]"
+a=$(run_activity kl "PROBE REPORT")
+act2=$(jq -r .id <<<"$a")
+check "kl's second activity reported" eventually 10 journal_has kl diagnosis.report ".AGENT_INVOCATION == \"$act2\""
+# learnt_from <activity>: the number of kt's learnings resting on it.
+learnt_from() { agent-admin knowledge list | jq --arg a "$1" '[.[] | select(.proposed_by == "kt") | select(any(.sources[]; .activity == $a))] | length'; }
+l=$(run_activity kt "LEARN")
+check "the learner read the outcomes" bash -c "! grep -qE 'not offered|\"error\"' <<<\"\$1\"" _ "$(jq -r .summary <<<"$l")"
+check "it proposes nothing from kl's report without feedback" test "$(learnt_from "$act2")" = 0
+agent-admin feedback kl "$act2" --hypothesis h1=confirmed >/dev/null
+l=$(run_activity kt "LEARN")
+check "with root's feedback, the learner proposes from it" test "$(learnt_from "$act2")" = 1
+[ "$(learnt_from "$act2")" = 1 ] || echo "    | kt: $(jq -r .summary <<<"$l" | head -c 400)"
+run_activity kt "LEARN" >/dev/null
+check "and only once" test "$(learnt_from "$act2")" = 1
+agent-admin delete kt >/dev/null 2>&1
 if enforcing; then
 	k_avc=$(avc_since "$k_t0" | grep -E 'mcpsrv_knowledge_t|agent_knowledge_t|custos-knowled' || true)
 	check "no SELinux denial for the knowledge server" test -z "$k_avc"
