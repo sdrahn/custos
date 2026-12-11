@@ -197,10 +197,15 @@ func (m *Model) generate(ctx context.Context, req *model.LLMRequest) (*model.LLM
 				return nil, fmt.Errorf("model endpoint: arguments of %s are not a JSON object", tc.Function.Name)
 			}
 		}
-		id := tc.ID
-		if id == "" {
-			id = "call_" + uuid.NewString()
-		}
+		// The host's own ID, never the server's: servers and chat
+		// templates repeat theirs ("0", "call_0") across turns and
+		// within one answer, and a model can on purpose. The ID names
+		// the call to the gateway (its progress token and idempotency
+		// key, CONTRACT.md §7), to the governor and, in the history,
+		// the result that answers it; the history sent back carries this
+		// ID in both the call and its result, so the server needs no
+		// other.
+		id := "call_" + uuid.NewString()
 		content.Parts = append(content.Parts, &genai.Part{FunctionCall: &genai.FunctionCall{ID: id, Name: tc.Function.Name, Args: args}})
 	}
 	var finish genai.FinishReason
