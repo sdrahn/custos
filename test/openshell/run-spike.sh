@@ -588,9 +588,25 @@ if eventually 180 bash -c 'curl -sf --max-time 10 --unix-socket /run/agents/sb/a
 					cat "$(ctr inspect -f '{{.ResolvConfPath}}' "$id")"
 			done
 		}
+		# Where a container's nameservers can come from, for a failure to
+		# name its source (#336): the container's own setting (HostConfig.Dns,
+		# from whoever made it), Docker's daemon.json and dockerd's command
+		# line, and the host's resolver files Docker may read.
+		dns_sources() {
+			local id
+			for id in $(ctr ps -q --filter name=agent-sb); do
+				echo "container $id: network $(ctr inspect -f '{{.HostConfig.NetworkMode}}' "$id"), dns $(ctr inspect -f '{{json .HostConfig.Dns}}' "$id")"
+			done
+			echo "daemon.json dns: $(jq -c '.dns // "none"' /etc/docker/daemon.json 2>/dev/null || echo 'no daemon.json')"
+			echo "dockerd: $(systemctl show docker.service -p ExecStart --value 2>/dev/null | grep -o 'argv\[\][^;]*' | head -n1)"
+			for f in /etc/resolv.conf /run/systemd/resolve/resolv.conf /run/systemd/resolve/stub-resolv.conf; do
+				[ -e "$f" ] && echo "$f: $(grep '^nameserver' "$f" | tr '\n' ' ')"
+			done
+		}
 		check "the sandbox's supervisor asks dnsmasq for names (its resolv.conf)" bash -c \
 			"$(declare -f ctr supervisor_resolv); supervisor_resolv | grep '^nameserver' | head -n1 | grep -qx 'nameserver 127.0.0.1'" ||
-			supervisor_resolv 2>&1 | sed 's/^/    | supervisor resolv.conf: /'
+			{ supervisor_resolv 2>&1 | sed 's/^/    | supervisor resolv.conf: /'
+			  dns_sources 2>&1 | sed 's/^/    | nameserver source: /'; }
 	fi
 else
 	fail "the agent answers through the relay"
