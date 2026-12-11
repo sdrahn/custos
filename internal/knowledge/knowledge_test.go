@@ -17,10 +17,21 @@ func TestCheck(t *testing.T) {
 	if err := Check("nginx fails when its cache directory is full.", to, src()); err != nil {
 		t.Fatal(err)
 	}
+	// Lines, and text beyond ASCII, are text.
+	if err := Check("nginx fails when its cache is full.\nCheck /var/cache/nginx – über 90 %.", to, src()); err != nil {
+		t.Fatal(err)
+	}
 	for what, err := range map[string]error{
 		"empty":           Check("  ", to, src()),
 		"too long":        Check(strings.Repeat("x", MaxText+1), to, src()),
 		"control":         Check("a\x1b[31mb", to, src()),
+		"DEL":             Check("a\x7fb", to, src()),
+		"C1 control":      Check("a\u009b31mb", to, src()),
+		"bidi override":   Check("restart \u202egnirts\u202c it", to, src()),
+		"bidi isolate":    Check("restart \u2066x\u2069 it", to, src()),
+		"zero width":      Check("re\u200bstart it", to, src()),
+		"word joiner":     Check("re\u2060start it", to, src()),
+		"BOM":             Check("\ufeffrestart it", to, src()),
 		"applies to none": Check("x", AppliesTo{}, src()),
 		"not a unit":      Check("x", AppliesTo{Units: []string{"nginx; rm"}}, src()),
 		"not a playbook":  Check("x", AppliesTo{Playbooks: []string{"../x"}}, src()),
@@ -42,6 +53,13 @@ func TestCopies(t *testing.T) {
 	}
 	if _, ok := Copies("The journal had no size limit; 98% of /var was used.", quotes); ok {
 		t.Error("a short quote is no copy")
+	}
+	// A format character shows as nothing: the quote is still there.
+	if _, ok := Copies("The journal grew: archived and act\u200bive journals take up 11.0G here.", quotes); !ok {
+		t.Error("a quote with a zero-width character in it is a copy")
+	}
+	if _, ok := Copies("Archived and active journals take up 11.0G", []string{"\u200b\u200b\u200b\u200b\u200b\u200b\u200b\u200b\u200b\u200b98%"}); ok {
+		t.Error("format characters make a short quote long")
 	}
 }
 

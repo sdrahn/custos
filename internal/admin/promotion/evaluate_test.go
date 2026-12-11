@@ -29,11 +29,14 @@ func (j *fakeJournal) rec(at time.Time, event string, f map[string]string) {
 	for k, v := range f {
 		m["AGENT_"+k] = v
 	}
+	m["AGENT_NAME"] = "patch-pilot"
 	if rootsEvent(event) {
 		m["_UID"] = "0" // agent-admin's records are root's (journald's trusted field)
 		m["_COMM"] = "agent-admin"
+		m["SYSLOG_IDENTIFIER"] = "custos-promotion"
 	} else {
-		m["_UID"] = "981" // the agent's
+		// The agent's, from its unit (journald's trusted fields).
+		m["_UID"], m["_SYSTEMD_UNIT"], m["SYSLOG_IDENTIFIER"] = "981", "agent@patch-pilot.service", "agent-patch-pilot"
 	}
 	b, _ := json.Marshal(m)
 	j.agent = append(j.agent, string(b))

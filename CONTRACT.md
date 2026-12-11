@@ -1027,7 +1027,7 @@ and its audit log records every call.
 | Tool | For | What it does |
 |---|---|---|
 | `knowledge__search {query?, unit?, playbook?}` | any agent its permissions allow (`read_only`) | the approved, unexpired learnings that match, best first, at most 10: `[{"id", "text", "applies_to", "age_days", "expires", "sources": ["<agent>/<activity>"]}]`. A unit or a playbook given must be among what a learning applies to; the words of `query` match its text |
-| `knowledge__outcomes {since?}` | the learner (`read_only`) | the activities that ended since a time (RFC 3339; default the last 7 days), latest first, at most 50: `[{"agent", "activity", "ended", "outcome", "playbook"?, "report"?, "feedback"?, "learning"?}]`, with each one's last diagnosis report (§4a) and the last feedback root recorded on it, read from the journal (§10) by the server's account, and the id of the learning that already rests on it (#386) |
+| `knowledge__outcomes {since?}` | the learner (`read_only`) | the activities that ended since a time (RFC 3339; default the last 7 days), latest first, at most 50: `[{"agent", "activity", "ended", "outcome", "playbook"?, "report"?, "feedback"?, "learning"?}]`, with each one's last diagnosis report (§4a) and the last feedback root recorded on it, read from the journal (§10) by the server's account, the end and the report only the agent's own records by journald's trusted fields (§10 trusted records), and the id of the learning that already rests on it (#386) |
 | `knowledge__propose {text, applies_to, sources}` | the learner (`read_only` does: it changes nothing on the system, and a person decides on what it stores) | stores a learning as `proposed`, and answers with it |
 
 **No tool approves.** A person approves, rejects or expires a learning
@@ -1048,7 +1048,7 @@ An entry:
 
 | Field | Values |
 |---|---|
-| `text` | what was learnt, at most 2 KiB, without control characters, and no copied quotes: it may not hold a quote (20 characters or more, white space and case aside) of its sources' reports' evidence |
+| `text` | what was learnt, at most 2 KiB, without control characters (but the newline) or format characters (Unicode `Cf`: bidirectional controls, zero-width characters), and no copied quotes: it may not hold a quote (20 characters or more, white space, case and format characters aside) of its sources' reports' evidence |
 | `applies_to` | `units` (systemd unit names) and `playbooks` (§14c); at least one, at most 16 in all |
 | `sources` | the activities it rests on (1 to 10), each with the ids of its report's evidence it rests on, and the feedback the server found on it |
 | `state` | `proposed`, `approved`, `rejected`, `expired`. An approval holds for 90 days (`expires`): after that the learning is `expired`, unless a person approved it again |
@@ -1056,7 +1056,8 @@ An entry:
 
 `propose` refuses (a tool error, nothing stored) a source that is not,
 in the journal, an activity of that agent that ended (its
-`invocation.end`) with a diagnosis report, evidence the report does not
+`invocation.end`) with a diagnosis report, both the agent's own records
+by journald's trusted fields (§10 trusted records), evidence the report does not
 have or the host did not verify (`evidence[].verified`, §4a), an outcome
 no person confirmed (the last `diagnosis.feedback` root recorded, §10
 trusted records, with a hypothesis `confirmed` or `executed: true`), a
@@ -1160,7 +1161,14 @@ never carries a field name outside `[A-Z0-9_]` (after `AGENT_`). The
 gateway's records are those journald gives
 `_SYSTEMD_UNIT=mcp-gateway.service`. The agent's own records (tool
 calls, approvals, reports) are its account of what it did, and
-readiness reads them as such, next to the gateway's decisions.
+readiness reads them as such, next to the gateway's decisions. A reader
+that bases a decision on a record being an agent's own (readiness, the
+demotion evaluator, the review sample, `agent-admin feedback`, §6a, §4a;
+the knowledge server's `outcomes` and `propose`, §9a) takes it only when journald
+gives it the agent's unit, `_SYSTEMD_UNIT=agent@<name>.service`, or, for
+an OpenShell agent, its relay's, `_SYSTEMD_UNIT=agent-openshell@<name>.service`
+with `_UID=0`, as well as `SYSLOG_IDENTIFIER=agent-<name>` and
+`AGENT_NAME=<name>`: those two any local process may write.
 
 
 | Field | Value |

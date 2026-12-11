@@ -199,6 +199,29 @@ func ByRoot(r Record) bool {
 // characters by the kernel).
 const RelayComm = "agent-openshell"
 
+// ByAgent reports whether journald says agent name's host wrote the
+// record, by its trusted fields: a systemd agent's records come from its
+// unit agent@<name>.service (journald's _SYSTEMD_UNIT, from the sender's
+// control group, which only root can change), an OpenShell agent's from
+// its relay, root's process in agent-openshell@<name>.service, which
+// passes only the host's own events of that agent (relay.Bridge). The
+// identifier and AGENT_NAME, which any local process may write, must say
+// the same, but count for nothing alone. journald reads _SYSTEMD_UNIT
+// from /proc when a record arrives; the agent and the relay are services
+// that run on, so their records have it.
+func ByAgent(r Record, name string) bool {
+	if name == "" || r["AGENT_NAME"] != name || r["SYSLOG_IDENTIFIER"] != "agent-"+name {
+		return false
+	}
+	switch r["_SYSTEMD_UNIT"] {
+	case "agent@" + name + ".service":
+		return true
+	case "agent-openshell@" + name + ".service":
+		return r["_UID"] == "0"
+	}
+	return false
+}
+
 // Reviews are the category's review records, by activity and call; a
 // later verdict on the same action replaces an earlier one. Only root's
 // records count (ByRoot): a review an agent wrote itself is none.

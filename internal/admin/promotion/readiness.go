@@ -102,8 +102,9 @@ func Readiness(a *admin.Admin, name string, only ...string) (*Report, error) {
 	return r, nil
 }
 
-// journalRecords reads the agent's records, and what the gateway's audit
-// says about it (decisions, call results R2, reviews R4), since then.
+// journalRecords reads the agent's records and root's about it, and what
+// the gateway's audit says about it (decisions, call results R2, reviews
+// R4), since then.
 func journalRecords(a *admin.Admin, name string, since time.Time) ([]readiness.Record, readiness.Audit, error) {
 	at := "@" + strconv.FormatInt(since.Unix(), 10)
 	read := a.JournalJSON
@@ -129,7 +130,17 @@ func journalRecords(a *admin.Admin, name string, since time.Time) ([]readiness.R
 	if err != nil {
 		return nil, readiness.Audit{}, fmt.Errorf("reading mcp-gateway's journal: %w", err)
 	}
-	recs := readiness.ParseRecords(agentLog)
+	// The agent's own records (journald's trusted fields: its unit, or its
+	// OpenShell relay's) and root's about it (agent-admin's: reviews,
+	// feedback, permissions), which their readers check again (ByRoot). A
+	// record any other process wrote with the agent's name, as any local
+	// user can, counts for nothing (security review before 1.0, K1).
+	var recs []readiness.Record
+	for _, r := range readiness.ParseRecords(agentLog) {
+		if readiness.ByAgent(r, name) || readiness.ByRoot(r) {
+			recs = append(recs, r)
+		}
+	}
 	for _, s := range readiness.ParseRecords(stops) {
 		if s["AGENT_EVENT"] == readiness.AgentsStopped && readiness.ByRoot(s) {
 			recs = append(recs, s)
