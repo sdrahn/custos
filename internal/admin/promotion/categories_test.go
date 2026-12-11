@@ -244,11 +244,23 @@ func TestPromoteAgainWaitsForTheNewEnvelope(t *testing.T) {
 	}
 }
 
+// own is a record of patch-pilot's, with journald's trusted fields of
+// its unit.
+func own(m map[string]any) map[string]any {
+	m["AGENT_NAME"], m["SYSLOG_IDENTIFIER"], m["_SYSTEMD_UNIT"] = "patch-pilot", "agent-patch-pilot", "agent@patch-pilot.service"
+	if _, ok := m["_UID"]; !ok {
+		m["_UID"] = "981"
+	}
+	return m
+}
+
+func gwLine(m map[string]any) string { b, _ := json.Marshal(m); return string(b) }
+
 // journal is an agent's records and the gateway's decisions as
 // journalctl -o json gives them, for agent-admin readiness.
 func readinessJournal(n int, declined int, start time.Time) func(args ...string) ([]byte, error) {
 	var agent, gw []string
-	line := func(m map[string]any) string { b, _ := json.Marshal(m); return string(b) }
+	line := func(m map[string]any) string { b, _ := json.Marshal(own(m)); return string(b) }
 	us := func(t time.Time) string { return strconv.FormatInt(t.UnixMicro(), 10) }
 	for i := 0; i < n; i++ {
 		at := start.Add(time.Duration(i) * time.Hour)
@@ -258,7 +270,7 @@ func readinessJournal(n int, declined int, start time.Time) func(args ...string)
 			line(map[string]any{"AGENT_EVENT": "approval.pending", "AGENT_INVOCATION": inv, "AGENT_CALL_ID": "c1", "AGENT_TOOL": "zypp__install_patches", "AGENT_APPROVAL_ID": id, "__REALTIME_TIMESTAMP": us(at.Add(time.Second))}),
 			line(map[string]any{"AGENT_EVENT": "tool.result", "AGENT_INVOCATION": inv, "AGENT_CALL_ID": "c1", "AGENT_OUTCOME": "ok", "__REALTIME_TIMESTAMP": us(at.Add(2 * time.Minute))}))
 		msg, _ := json.Marshal(map[string]any{"msg": "mcp", "event": "mcp-approval", "id": id, "ok": i >= declined, "by": "alice", "principal": "agent-patch-pilot"})
-		gw = append(gw, line(map[string]any{"MESSAGE": string(msg), "__REALTIME_TIMESTAMP": us(at.Add(time.Minute))}))
+		gw = append(gw, gwLine(map[string]any{"MESSAGE": string(msg), "__REALTIME_TIMESTAMP": us(at.Add(time.Minute))}))
 	}
 	return func(args ...string) ([]byte, error) {
 		for _, a := range args {
@@ -338,9 +350,10 @@ func withDiagnostics(read func(...string) ([]byte, error), at time.Time, n, conf
 			verdict = "confirmed"
 		}
 		lines = append(lines,
-			line(map[string]any{"AGENT_EVENT": "diagnosis.report", "AGENT_INVOCATION": inv, "_UID": "981", "__REALTIME_TIMESTAMP": us,
-				"AGENT_REPORT": `{"hypotheses":[{"id":"h1"}],"evidence":[{"verified":true}]}`}),
-			line(map[string]any{"AGENT_EVENT": "diagnosis.feedback", "AGENT_INVOCATION": inv, "_UID": "0", "_COMM": "agent-admin", "__REALTIME_TIMESTAMP": us,
+			line(own(map[string]any{"AGENT_EVENT": "diagnosis.report", "AGENT_INVOCATION": inv, "_UID": "981", "__REALTIME_TIMESTAMP": us,
+				"AGENT_REPORT": `{"hypotheses":[{"id":"h1"}],"evidence":[{"verified":true}]}`})),
+			line(map[string]any{"AGENT_EVENT": "diagnosis.feedback", "AGENT_NAME": "patch-pilot", "SYSLOG_IDENTIFIER": "custos-promotion",
+				"AGENT_INVOCATION": inv, "_UID": "0", "_COMM": "agent-admin", "__REALTIME_TIMESTAMP": us,
 				"AGENT_FEEDBACK": `{"hypotheses":{"h1":"` + verdict + `"}}`}))
 	}
 	return func(args ...string) ([]byte, error) {
@@ -396,6 +409,55 @@ func TestReadinessCountsDiagnostics(t *testing.T) {
 		if _, err := Readiness(a, "patch-pilot"); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
+	}
+}
+
+// Readiness counts the agent's records only when journald's trusted
+// fields say the agent wrote them (its unit), and root's: records any
+// local user or another agent wrote in its name (its AGENT_NAME and
+// identifier) count for nothing (security review before 1.0, K1). Here
+// they would make every approved call an incident (a pause, a failed
+// result) and add incident reviews.
+func TestReadinessIgnoresForgedRecords(t *testing.T) {
+	a, _ := withCategories(t)
+	start := a.Now().AddDate(0, 0, -20)
+	read := readinessJournal(60, 0, start)
+	var forged []string
+	for i := 0; i < 60; i++ {
+		at := start.Add(time.Duration(i) * time.Hour)
+		us := func(t time.Time) string { return strconv.FormatInt(t.UnixMicro(), 10) }
+		for _, trusted := range []map[string]string{
+			{"_UID": "1000", "_SYSTEMD_UNIT": "session-3.scope"},
+			{"_UID": "982", "_SYSTEMD_UNIT": "agent@other.service"},
+			{"_UID": "1000", "_SYSTEMD_UNIT": "user@1000.service", "_SYSTEMD_USER_UNIT": "agent@patch-pilot.service"},
+			{},
+		} {
+			for _, m := range []map[string]string{
+				{"AGENT_EVENT": "tool.result", "AGENT_INVOCATION": fmt.Sprintf("e-%d", i), "AGENT_CALL_ID": "c1", "AGENT_OUTCOME": "error", "__REALTIME_TIMESTAMP": us(at.Add(3 * time.Minute))},
+				{"AGENT_EVENT": "agent.paused", "__REALTIME_TIMESTAMP": us(at.Add(90 * time.Second))},
+			} {
+				m["AGENT_NAME"], m["SYSLOG_IDENTIFIER"] = "patch-pilot", "agent-patch-pilot"
+				for k, v := range trusted {
+					m[k] = v
+				}
+				b, _ := json.Marshal(m)
+				forged = append(forged, string(b))
+			}
+		}
+	}
+	a.JournalJSON = func(args ...string) ([]byte, error) {
+		b, err := read(args...)
+		if slices.Contains(args, "AGENT_NAME=patch-pilot") {
+			b = append(append(b, '\n'), []byte(strings.Join(forged, "\n"))...)
+		}
+		return b, err
+	}
+	r, err := Readiness(a, "patch-pilot", "patch-errata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pe := r.Categories["patch-errata"]; pe.Approved != 60 || pe.Incidents != 0 || !pe.Ready {
+		t.Errorf("forged records counted: %+v", pe)
 	}
 }
 

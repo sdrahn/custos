@@ -1158,8 +1158,9 @@ gateway's records are those journald gives
 `_SYSTEMD_UNIT=mcp-gateway.service`. The agent's own records (tool
 calls, approvals, reports) are its account of what it did, and
 readiness reads them as such, next to the gateway's decisions. A reader
-that bases a decision on a record being an agent's own (the knowledge
-server's `outcomes` and `propose`, §9a) takes it only when journald
+that bases a decision on a record being an agent's own (readiness, the
+demotion evaluator, the review sample, `agent-admin feedback`, §6a, §4a;
+the knowledge server's `outcomes` and `propose`, §9a) takes it only when journald
 gives it the agent's unit, `_SYSTEMD_UNIT=agent@<name>.service`, or, for
 an OpenShell agent, its relay's, `_SYSTEMD_UNIT=agent-openshell@<name>.service`
 with `_UID=0`, as well as `SYSLOG_IDENTIFIER=agent-<name>` and
