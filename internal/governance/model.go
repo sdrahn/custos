@@ -4,6 +4,8 @@ package governance
 // host, and the nudge towards a report (CONTRACT.md §9, §14c).
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -133,6 +135,7 @@ func (g *Governor) afterModel(cctx agent.CallbackContext, resp *model.LLMRespons
 	if resp != nil && resp.Partial {
 		return nil, nil
 	}
+	g.uniqueCallIDs(cctx.InvocationID(), resp)
 	f := g.modelFields(cctx)
 	if err != nil {
 		f["OUTCOME"], f["REASON"] = "error", err.Error()
@@ -242,4 +245,45 @@ func (g *Governor) reportNudge(invID string, resp *model.LLMResponse, err error)
 	out := *resp
 	out.Content = &genai.Content{Role: genai.RoleModel, Parts: parts}
 	return &out
+}
+
+// uniqueCallIDs gives a tool call of resp whose ID an earlier call of the
+// invocation, or of the same answer, has an ID of its own, and so a call
+// whose ID is in the host's own (custos-, hostCall and reportNudge). The
+// ID names the call to the gateway (its progress token and idempotency
+// key, CONTRACT.md §7), to the governor and, in the history, the result
+// that answers it: a repeated one would have the gateway answer the later
+// call from the earlier one's result, or refuse it. The OpenAI-compatible
+// client gives every call an ID of its own already; this holds for every
+// model, whatever its provider makes of the IDs.
+func (g *Governor) uniqueCallIDs(invocation string, resp *model.LLMResponse) {
+	if resp == nil || resp.Content == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	seen := map[string]bool{}
+	if in := g.inv[invocation]; in != nil {
+		if in.callIDs == nil {
+			in.callIDs = map[string]bool{}
+		}
+		seen = in.callIDs
+	}
+	for _, p := range resp.Content.Parts {
+		fc := p.FunctionCall
+		if fc == nil {
+			continue
+		}
+		for fc.ID == "" || seen[fc.ID] || strings.HasPrefix(fc.ID, "custos-") {
+			fc.ID = newCallID()
+		}
+		seen[fc.ID] = true
+	}
+}
+
+// newCallID is a tool call's ID made by the host.
+func newCallID() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return "call_" + hex.EncodeToString(b)
 }

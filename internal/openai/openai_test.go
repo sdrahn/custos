@@ -87,7 +87,7 @@ func TestRoundTrip(t *testing.T) {
 		resp = r
 	}
 	fc := resp.Content.Parts[0].FunctionCall
-	if fc == nil || fc.ID != "c1" || fc.Args["repo"] != "main" || resp.UsageMetadata.PromptTokenCount != 7 {
+	if fc == nil || !strings.HasPrefix(fc.ID, "call_") || fc.ID == "c1" || fc.Args["repo"] != "main" || resp.UsageMetadata.PromptTokenCount != 7 {
 		t.Errorf("response %+v", resp.Content.Parts[0])
 	}
 	roles := []string{}
@@ -458,5 +458,79 @@ func TestHistoryOrder(t *testing.T) {
 	}
 	if strings.Join(seq, "\n") != strings.Join(want, "\n") {
 		t.Errorf("messages:\n%s\nwant:\n%s", strings.Join(seq, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A server that repeats its tool-call IDs, within one answer and from one
+// turn to the next, as some chat templates do: every call gets an ID of
+// its own, and the result of each reaches the history next to its call,
+// not the result of an earlier call with the server's same ID.
+func TestRepeatedCallIDs(t *testing.T) {
+	var got request
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = request{}
+		json.NewDecoder(r.Body).Decode(&got)
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[` +
+			`{"id":"0","type":"function","function":{"name":"systemd__status","arguments":"{}"}},` +
+			`{"id":"0","type":"function","function":{"name":"systemd__status","arguments":"{}"}}]}}]}`))
+	}))
+	defer srv.Close()
+	m := &Model{Endpoint: srv.URL, Name: "m"}
+	ask := func(req *model.LLMRequest) []*genai.FunctionCall {
+		t.Helper()
+		var calls []*genai.FunctionCall
+		for r, err := range m.LLM().GenerateContent(context.Background(), req, false) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range r.Content.Parts {
+				if p.FunctionCall != nil {
+					calls = append(calls, p.FunctionCall)
+				}
+			}
+		}
+		return calls
+	}
+	req := &model.LLMRequest{Contents: []*genai.Content{genai.NewContentFromText("check it", genai.RoleUser)}}
+	first := ask(req)
+	// The next turn: the history has both calls and their results.
+	answer := func(calls []*genai.FunctionCall, outputs ...string) {
+		c := &genai.Content{Role: genai.RoleModel}
+		u := &genai.Content{Role: genai.RoleUser}
+		for i, fc := range calls {
+			c.Parts = append(c.Parts, &genai.Part{FunctionCall: fc})
+			u.Parts = append(u.Parts, &genai.Part{FunctionResponse: &genai.FunctionResponse{ID: fc.ID, Name: fc.Name, Response: map[string]any{"output": outputs[i]}}})
+		}
+		req.Contents = append(req.Contents, c, u)
+	}
+	answer(first, "one", "two")
+	second := ask(req)
+	answer(second, "three", "four")
+	ask(req)
+	ids := map[string]bool{}
+	for _, fc := range append(first, second...) {
+		if fc.ID == "" || fc.ID == "0" || ids[fc.ID] {
+			t.Errorf("call ID %q: not the host's own, or repeated", fc.ID)
+		}
+		ids[fc.ID] = true
+	}
+	var seq []string
+	for _, msg := range got.Messages {
+		switch {
+		case msg.Role == "tool":
+			var o struct{ Output string }
+			json.Unmarshal([]byte(*msg.Content), &o)
+			seq = append(seq, msg.ToolCallID+"="+o.Output)
+		case len(msg.ToolCalls) > 0:
+			for _, c := range msg.ToolCalls {
+				seq = append(seq, c.ID)
+			}
+		}
+	}
+	want := []string{first[0].ID, first[1].ID, first[0].ID + "=one", first[1].ID + "=two",
+		second[0].ID, second[1].ID, second[0].ID + "=three", second[1].ID + "=four"}
+	if strings.Join(seq, " ") != strings.Join(want, " ") {
+		t.Errorf("history:\n%s\nwant:\n%s", strings.Join(seq, " "), strings.Join(want, " "))
 	}
 }
