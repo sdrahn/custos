@@ -135,7 +135,7 @@ Released: 0.9.18 (branch `release-0.9`), and 1.0.0-rc1, a release candidate (bra
 | Agents in OpenShell | OpenShell 0.1.11, with Podman, Docker and the systemd compute driver; tested in CI (jobs `openshell`, `openshell-podman`, `openshell-systemd`) |
 | systemd units | `systemd-analyze verify` clean; run in the functional tests |
 | SELinux module | built with the packages; run enforcing in the functional tests on openSUSE Leap 16.0 |
-| OBS packaging | spec and services written, with the `-tests` subpackage; the packages built in openSUSE Leap 16.0 as OBS builds them (CI job `opensuse`) |
+| OBS packaging | spec and services, with the `-tests` subpackage; built in OBS (its project follows a release, not every change on main), and in CI as OBS builds them, in openSUSE Leap 16.0 (job `opensuse`) |
 | Functional tests (`custos-tests`, openQA) | run in CI on openSUSE Leap 16.0 in a VM, SELinux enforcing (jobs `vm`, `airgap`, `cockpit-vm`, `openshell-podman`, `openshell-systemd`) |
 | User guide (`custos-docs`) | 14 chapters; structure and links checked by `make check`, served by mcp-docs in CI |
 | Cockpit page (`custos-cockpit`) | Activity, Approvals, Agents, Chains, Learnings, Policy and Audit tabs, the emergency stop, chat, and creating, editing and deleting agents; smoke-tested against a stub of Cockpit and tested in a real Cockpit in the Leap 16 VM (CI job `cockpit-vm`) |
