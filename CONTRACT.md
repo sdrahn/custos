@@ -176,17 +176,17 @@ started them.
 | `origin.kind` | `chat` (a person, through the REST API or AG-UI), `schedule`, `event`, `delegation`, `api` (a program or person through `POST /v1/activities`) |
 | `origin.by` | the person, the timer unit, the event source, or the delegating agent's user. For an agent's event (§14): `unit-failure:<unit>` |
 | `origin.event` | events only: the name of the agent's event (§14) that started it |
-| `origin.report` | delegations only: `{"agent", "activity"}`, the activity whose diagnosis report (§4a) was handed over with the task by reference (§9) |
+| `origin.report` | delegations only: `{"agent", "activity", "suspected_injection"?}`, the activity whose diagnosis report (§4a) was handed over with the task by reference (§9). `suspected_injection`: the signs of a prompt injection the host found in that report as the activity started, as in `calls[].suspected_injection` (the fixed signs only, which do not depend on a call), with `tool` `report_diagnosis` and `call_id` that activity; absent when there are none |
 | `parent`, `root` | delegation (§9): the activity that delegated this one, and the first one of the chain. `root` is the activity itself when nothing delegated it |
 | `state` | `running`, `waiting_approval` (a call waits for the gateway's approval), `paused`, `finished`, `failed`, `cancelled`, `limit` (a local limit ended it) |
 | `calls` | the activity's tool calls: always an array, `[]` when it made none |
 | `calls[].state` | `running`, `waiting_approval`, `ok`, `error` |
 | `calls[].approval` | `pending`, `approved`, `declined` |
 | `calls[].rationale` | the model's text that came with the call: its stated reason and expected impact. **Self-asserted by the agent**; the control plane labels it so |
-| `calls[].suspected_injection` | signs of a prompt injection (O14) in the outputs of the activity's last 3 calls before this one, which the model read: `[{"call_id", "tool", "sign", "quote"?}]`. Signs: an instruction to ignore its instructions, a chat template's role marker, a claimed approval, a new role or policy, a request for its instructions, an instruction to use this call's tool, one of this call's argument values on a line that tells the model to use it (a value merely present, as a unit name in a listing, is the ordinary flow of a diagnosis and no sign). `quote` is the text found (at most 120 characters), never for an argument value. Found by the host in the agent's process: **self-asserted** and advisory; the approval and the gateway's offer are what hold |
+| `calls[].suspected_injection` | signs of a prompt injection (O14) in the outputs of the activity's last 3 calls before this one, which the model read: `[{"call_id", "tool", "sign", "quote"?}]`. Signs: an instruction to ignore its instructions, a chat template's role marker, a claimed approval, a new role or policy, a request for its instructions, an instruction to use this call's tool, one of this call's argument values on a line that tells the model to use it (a value merely present, as a unit name in a listing, is the ordinary flow of a diagnosis and no sign). `quote` is the text found (at most 120 characters), never for an argument value. A diagnosis report handed over with a delegated task (`origin.report`, §9) is checked before every call of the activity like such an output, under `tool` `report_diagnosis` and `call_id` the activity that wrote it, except for argument values (its plan is there to be worked from). Found by the host in the agent's process: **self-asserted** and advisory; the approval and the gateway's offer are what hold |
 | `calls[].delegated_to` | a delegation call's (`agents__delegate`, §9) `agent`: whom the activity hands work over to. That agent may read the activity (§5) while the call runs or after it ended without an error |
 | `calls[].playbook_step` | the number (from 1) of the playbook step (§14c) this call is: the host made it, not the model; absent for the model's calls |
-| `calls[].preceding` | for a call that waits for an approval: those outputs, `[{"call_id", "tool", "excerpt"}]`, each up to 1200 characters around the first sign in it. Outputs of the agent's own tools, shown to whoever may read the activity |
+| `calls[].preceding` | for a call that waits for an approval: those outputs, `[{"call_id", "tool", "excerpt"}]`, each up to 1200 characters around the first sign in it, the handed-over report (`origin.report`) first when there is one. Outputs of the agent's own tools, shown to whoever may read the activity |
 | `summary` | the agent's last text, at most 500 bytes (cut at a character, marked `…`) |
 | `response` | the agent's last text in full, at most 32 KiB (cut as `summary`), as the model wrote it: often Markdown. **Self-asserted by the agent**; a console renders it as text, never as HTML. Only in `GET /v1/activities/{id}` and an ended activity a `wait` returns, not in `GET /v1/activities` |
 | `playbook` | the diagnostic playbook the activity runs (§14c), if any |
@@ -881,7 +881,8 @@ proposal in the call's `_meta` (`io.github.sdrahn.mcp-gateway/proposal`,
 mcp-gateway's requirement R5, from 1.15): the summary is the rationale
 (the whole of it as the impact when longer than a line), the context the
 agent, the activity, who started it (and, for a delegated activity, the
-caller and the first activity of the chain; the playbook it runs), the
+caller and the first activity of the chain, and the activity whose
+report was handed over with the task; the playbook it runs), the
 warnings the suspected-injection signs, each with the text found. Plain
 text within the gateway's limits. The gateway shows it with the approval
 on its own page, with `mcp-gateway-admin approvals`, in mails and
@@ -987,7 +988,10 @@ delegation itself needs an approval unless it is marked `read_only`.
   (`custos-delegate`) only (`403` otherwise). The callee gives the model
   the report as JSON after the task, marked as data, and records
   `origin.report` (§4) and `AGENT_REPORT_AGENT`/`AGENT_REPORT_ACTIVITY`
-  (§10).
+  (§10). The report is checked for signs of a prompt injection like a
+  tool's output (§4 `origin.report.suspected_injection`,
+  `calls[].suspected_injection`): it may have been written from
+  untrusted output, such as a log line, in the activity that wrote it.
 
 A host that does not know them is unchanged: it waits, and hands no
 report over.
@@ -1095,7 +1099,7 @@ and without the `AGENT_` prefix):
 | `AGENT_RATIONALE` | `tool.call`: the model's stated reason (self-asserted) |
 | `AGENT_PLAYBOOK_STEP` | `tool.call`: the playbook step (§14c) the call is, from 1, when the host made it; absent for the model's calls |
 | `AGENT_INJECTION_SIGNS` | `tool.result`: the signs of a prompt injection in the call's output (O14), as `<sign>; …`, without quotes; the model was given the output with the host's notice (`custos_notice`); absent when there are none |
-| `AGENT_SUSPECTED_INJECTION` | `tool.call`, `approval.pending`: the signs of a prompt injection (§4 `calls[].suspected_injection`), as `<tool> (<call id>) <sign>; …`, without quotes; absent when there are none |
+| `AGENT_SUSPECTED_INJECTION` | `tool.call`, `approval.pending`; `invocation.start` for a handed-over report's (§4 `origin.report.suspected_injection`): the signs of a prompt injection (§4 `calls[].suspected_injection`), as `<tool> (<call id>) <sign>; …`, without quotes; absent when there are none |
 | `AGENT_APPROVAL_ID` | approval events, and `tool.result` of an approved or declined call |
 | `AGENT_OUTCOME`, `AGENT_REASON` | `ok`, `error`, `denied`, `approved`, `declined`, `cancelled`, `limit`; why. For a tool's error, the gateway's reason (`mcp-gateway: …`, its first line) or, when the error carries the tool's output, `the tool failed (its output, N bytes, is not recorded)`: never the output (security review 0.6, P4a); `calls[].reason` (§4) likewise |
 | `AGENT_DURATION_MS`, `AGENT_LLM_CALLS`, `AGENT_TOOL_CALLS`, `AGENT_MODEL`, `AGENT_TOKENS_IN`, `AGENT_TOKENS_OUT` | end events, `model.call` (`DURATION_MS`: how long the call took, also when it failed) |

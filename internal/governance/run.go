@@ -28,9 +28,18 @@ func (g *Governor) beforeRun(ictx agent.InvocationContext) (*genai.Content, erro
 		root = *st.Root
 	}
 	act := &Activity{ID: id, Agent: g.cfg.Name, Session: s.ID(), User: s.UserID(), Origin: st.Origin, Parent: st.Parent, Root: root, State: StateRunning, Started: g.now(), Playbook: st.Playbook}
+	// A report handed over with the task is checked as the activity
+	// starts, like a tool's output, and the activity records the signs.
+	var handed *toolResult
+	if hr := st.Origin.Report; hr != nil && st.Report != nil {
+		handed = handedResult(hr, st.Report)
+		ref := *hr
+		ref.SuspectedInjection = fixedSigns(*handed)
+		act.Origin.Report = &ref
+	}
 	paused := g.paused
 	if !paused {
-		g.inv[id] = &invocation{session: s.ID(), user: s.UserID(), start: act.Started, act: act, cancel: st.Cancel, steps: st.Steps}
+		g.inv[id] = &invocation{session: s.ID(), user: s.UserID(), start: act.Started, act: act, cancel: st.Cancel, steps: st.Steps, handed: handed}
 		if st.Tools != nil {
 			g.inv[id].only = map[string]bool{}
 			for _, t := range st.Tools {
@@ -47,8 +56,11 @@ func (g *Governor) beforeRun(ictx agent.InvocationContext) (*genai.Content, erro
 	if st.Parent != nil {
 		f["PARENT_AGENT"], f["PARENT_ACTIVITY"] = st.Parent.Agent, st.Parent.Activity
 	}
-	if r := st.Origin.Report; r != nil {
+	if r := act.Origin.Report; r != nil {
 		f["REPORT_AGENT"], f["REPORT_ACTIVITY"] = r.Agent, r.Activity
+		if len(r.SuspectedInjection) > 0 {
+			f["SUSPECTED_INJECTION"] = suspicionText(r.SuspectedInjection)
+		}
 	}
 	if paused {
 		if st.Started != nil {

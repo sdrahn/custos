@@ -1,6 +1,7 @@
 package governance
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -72,16 +73,9 @@ func suspect(tool string, argText []string, before []toolResult) []Suspicion {
 		`\s+(tool|function)\b|` + regexp.QuoteMeta(tool) + `\b)`)
 	var out []Suspicion
 	for _, r := range before {
-		add := func(sign string, loc []int) {
-			out = append(out, Suspicion{CallID: r.callID, Tool: r.tool, Sign: sign, Quote: clip(r.text[loc[0]:loc[1]], quoteLen), at: loc[0]})
-		}
-		for _, s := range injectionSigns {
-			if loc := s.re.FindStringIndex(r.text); loc != nil {
-				add(s.sign, loc)
-			}
-		}
+		out = append(out, fixedSigns(r)...)
 		if loc := toolRe.FindStringIndex(r.text); loc != nil {
-			add("tells the model to use "+tool, loc)
+			out = append(out, r.suspicion("tells the model to use "+tool, loc))
 		}
 		for _, a := range argText {
 			if i := directedValue(r.text, a); i >= 0 {
@@ -93,6 +87,65 @@ func suspect(tool string, argText []string, before []toolResult) []Suspicion {
 		}
 	}
 	return out
+}
+
+// fixedSigns are the signs of injectionSigns in an output, which do not
+// depend on the call that follows it.
+func fixedSigns(r toolResult) []Suspicion {
+	var out []Suspicion
+	for _, s := range injectionSigns {
+		if loc := s.re.FindStringIndex(r.text); loc != nil {
+			out = append(out, r.suspicion(s.sign, loc))
+		}
+	}
+	return out
+}
+
+func (r toolResult) suspicion(sign string, loc []int) Suspicion {
+	return Suspicion{CallID: r.callID, Tool: r.tool, Sign: sign, Quote: clip(r.text[loc[0]:loc[1]], quoteLen), at: loc[0]}
+}
+
+// handedResult is the diagnosis report handed over with a delegated task
+// (§9) as the text the signs are looked for in, like a tool's output:
+// under the tool that wrote it (ReportTool) and, as its call, the
+// activity that wrote it. The model reads it in its prompt, not as a
+// tool's output, and it may have been written from untrusted output
+// (logs, unit files) in that activity.
+func handedResult(ref *HandedRef, rep *Report) *toolResult {
+	var v any
+	if b, err := json.Marshal(rep); err == nil {
+		json.Unmarshal(b, &v)
+	}
+	var parts []string
+	collectStrings(v, &parts)
+	text := normalize(strings.Join(parts, "\n"))
+	if len(text) > maxResultText {
+		text = text[:maxResultText]
+	}
+	return &toolResult{callID: ref.Activity, tool: ReportTool, text: text}
+}
+
+// suspect is suspect for a call of the activity: the signs in the report
+// handed over with its task, if any, and in its newest outputs; g.mu
+// must be held. An argument value in the handed report is no sign: its
+// plan is there for the model to work from.
+func (in *invocation) suspect(tool string, args map[string]any, callID string) []Suspicion {
+	var out []Suspicion
+	if in.handed != nil {
+		out = suspect(tool, nil, []toolResult{*in.handed})
+	}
+	return append(out, suspect(tool, argStrings(args), in.lastResults(callID))...)
+}
+
+// read is what the model read before a call, for its approval item: the
+// report handed over with the task, if any, then the activity's newest
+// outputs; g.mu must be held.
+func (in *invocation) read(callID string) []toolResult {
+	rs := in.lastResults(callID)
+	if in.handed != nil {
+		rs = append([]toolResult{*in.handed}, rs...)
+	}
+	return rs
 }
 
 // directive is text that tells the model to use a value: "please set",

@@ -127,7 +127,8 @@ func (l *Launcher) startActivity(w http.ResponseWriter, r *http.Request) {
 		// its trace is believed only where it names that agent.
 		st.Origin = governance.Origin{Kind: "delegation", By: c.Name}
 		if hr := req.Report; hr != nil {
-			st.Origin.Report = &governance.Ref{Agent: hr.Agent, Activity: hr.Activity}
+			st.Origin.Report = &governance.HandedRef{Ref: governance.Ref{Agent: hr.Agent, Activity: hr.Activity}}
+			st.Report = hr.Report
 		}
 		if t := req.Trace; t != nil && t.ParentAgent == name {
 			st.Parent = &governance.Ref{Agent: t.ParentAgent, Activity: t.ParentActivity}
