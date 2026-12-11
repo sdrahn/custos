@@ -148,9 +148,35 @@ func TestHelpCommand(t *testing.T) {
 		t.Errorf("help idp-client: both forms, nothing else:\n%s", got)
 	}
 	out.Reset()
-	if err := run(a, []string{"promote", "x", "--help"}); err != nil || !strings.HasPrefix(out.String(), "  promote NAME CATEGORY") {
-		t.Errorf("promote --help: %v\n%s", err, out)
+	for _, h := range []string{"--help", "-h", "-help"} {
+		out.Reset()
+		if err := run(a, []string{"promote", h}); err != nil || !strings.HasPrefix(out.String(), "  promote NAME CATEGORY") {
+			t.Errorf("promote %s: %v\n%s", h, err, out)
+		}
 	}
+	// Anywhere else, --help is no request for help but an error (security
+	// review before 1.0, R1): it may be an argument from an agent (an
+	// activity id "-h"), and a help that exits 0 would tell Cockpit the
+	// review or the feedback was recorded.
+	for _, args := range [][]string{
+		{"promote", "x", "--help"},
+		{"review", "x", "config-lifecycle", "-h", "c1", "incident", "--reason", "r"},
+		{"feedback", "x", "-h"},
+		{"feedback", "x", "--comment", "c", "-help"},
+	} {
+		out.Reset()
+		err := run(a, args)
+		if err == nil || !strings.Contains(err.Error(), "--help comes right after the command's name") ||
+			!strings.Contains(err.Error(), "usage: agent-admin "+args[0]) || out.Len() != 0 {
+			t.Errorf("%v: %v\n%s", args, err, out)
+		}
+	}
+	// After "--", it is an argument like any other.
+	out.Reset()
+	if err := run(a, []string{"feedback", "--comment", "c", "--", "patch-pilot", "-h"}); err == nil || !strings.Contains(err.Error(), `"-h" is not an activity id`) {
+		t.Errorf("feedback -- patch-pilot -h: %v", err)
+	}
+	out.Reset()
 	if err := run(a, []string{"help", "no-such"}); err == nil || !strings.HasPrefix(err.Error(), `unknown command "no-such"`) {
 		t.Errorf("help no-such: %v", err)
 	}

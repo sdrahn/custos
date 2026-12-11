@@ -127,16 +127,19 @@ manage_dirs_pattern(mcpsrv_knowledge_t, agent_knowledge_t, agent_knowledge_t)
 # The agents' token issuers (/etc/mcp-gateway/policy/agents/_http.yaml), to
 # know a token's agent, as the delegation server.
 read_files_pattern(mcpsrv_knowledge_t, mcpgw_etc_t, mcpgw_etc_t)
-corecmd_exec_bin(mcpsrv_knowledge_t)
+# It looks up journalctl in PATH (/bin is a link to /usr/bin), and runs
+# nothing else: not a shell, not any other program in bin_t
+# (journalctl's own type, below).
+corecmd_search_bin(mcpsrv_knowledge_t)
+corecmd_read_bin_symlinks(mcpsrv_knowledge_t)
 kernel_read_kernel_sysctls(mcpsrv_knowledge_t)
 dev_read_urand(mcpsrv_knowledge_t)
 allow mcpsrv_knowledge_t self:fifo_file rw_fifo_file_perms;
 allow mcpsrv_knowledge_t self:process { getsched signal };
 allow mcpsrv_knowledge_t self:unix_dgram_socket create_socket_perms;
+# The journal: its files in /var/log/journal (var_log_t) and in
+# /run/log/journal (syslogd_var_run_t), no other log.
 logging_read_generic_logs(mcpsrv_knowledge_t)
-optional_policy(`
-	logging_read_all_logs(mcpsrv_knowledge_t)
-')
 optional_policy(`
 	gen_require(`
 		type syslogd_var_run_t;

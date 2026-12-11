@@ -127,16 +127,19 @@ function feedbackForm(a) {
         el("div", { class: "actions" }, send, note));
     form.addEventListener("submit", async ev => {
         ev.preventDefault();
-        const args = ["feedback", a.agent, a.id];
+        const args = ["feedback"];
         for (const { h, s } of selects) if (s.value) args.push("--hypothesis", h.id + "=" + s.value);
         if (plan.value) args.push("--plan", plan.value);
         if (executed.checked) args.push("--executed");
         if (comment.value.trim()) args.push("--comment", comment.value.trim());
-        if (args.length === 3) {
+        if (args.length === 1) {
             note.className = "error-text";
             note.textContent = "Give a verdict, tick the plan, or comment.";
             return;
         }
+        // The activity id is from the journal: after "--", it is never
+        // read as an option (as -h, the help).
+        args.push("--", a.agent, a.id);
         send.disabled = true;
         note.className = "muted";
         note.textContent = "Recording…";

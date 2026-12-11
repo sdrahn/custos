@@ -92,15 +92,30 @@ func run(a *admin.Admin, args []string) error {
 	if !ok {
 		return fmt.Errorf("unknown command %q\n%s", args[0], usageLine)
 	}
-	err := c.run(a, args[1:])
-	// COMMAND --help: the command's help, as help COMMAND.
-	var h helpRequest
-	if errors.As(err, &h) {
+	// COMMAND --help: the command's help, as help COMMAND. Only right
+	// after the command's name: elsewhere it may be an argument that
+	// looks like an option (an activity id from an agent), and a help
+	// that exits 0 would tell the caller the command was done.
+	if len(args) > 1 && isHelp(args[1]) {
 		text, _ := commandHelp(args[0])
 		fmt.Fprintln(a.Out, text)
 		return nil
 	}
+	err := c.run(a, args[1:])
+	var h helpRequest
+	if errors.As(err, &h) {
+		return fmt.Errorf("%s: --help comes right after the command's name; an argument that starts with \"-\" comes after \"--\"\n%s", args[0], commandUsage(args[0]))
+	}
 	return err
+}
+
+// isHelp says whether arg asks for help, as the flag package reads it.
+func isHelp(arg string) bool {
+	switch arg {
+	case "-h", "--h", "-help", "--help":
+		return true
+	}
+	return false
 }
 
 // helpRequest is a command's --help, which parse finds.

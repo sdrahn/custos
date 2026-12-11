@@ -50,6 +50,15 @@ check "the action to review is the gateway's record of it (a decision id)" bash 
 	"agent-admin review t1 patch-errata | jq -e '.categories[\"patch-errata\"].pending[-1].decision_id | length > 0' >/dev/null"
 # shellcheck disable=SC2086 # activity and call
 check "review: ok keeps the category bounded" bash -c "agent-admin review t1 patch-errata $act ok >/dev/null && agent-admin show t1 | jq -e '.agents.t1.categories[\"patch-errata\"].mode == \"bounded\"' >/dev/null"
+# The ids are the agent's: one that looks like an option is no help
+# request that exits 0, and no activity id (security review before 1.0, R1).
+check "review: -h among the arguments is an error, not the help" bash -c \
+	"! agent-admin review t1 patch-errata -h c1 incident --reason 'functional test' >/dev/null 2>&1"
+check "review: an activity id -h after -- is refused" bash -c \
+	"! agent-admin review --reason 'functional test' -- t1 patch-errata -h c1 incident >/dev/null 2>&1 &&
+	 agent-admin review --reason 'functional test' -- t1 patch-errata -h c1 incident 2>&1 | grep -q 'is not an activity id'"
+check "review: neither demoted the category" bash -c "agent-admin show t1 | jq -e '.agents.t1.categories[\"patch-errata\"].mode == \"bounded\"' >/dev/null"
+check "review --help, right after the name, is the help" bash -c "agent-admin review --help | grep -q 'review NAME'"
 # The same review by the gateway's approvers (its review items, R4), where
 # the gateway has them: agents.rego marks the autonomous call for review.
 if gw /v1/reviews | jq -e 'type == "array"' >/dev/null 2>&1; then
@@ -109,6 +118,23 @@ EOF
 check "a review the agent's user wrote is in the journal, not as root's" eventually 10 journal_has t1 category.review \
 	".AGENT_INVOCATION == \"$act_id\" and .AGENT_VERDICT == \"ok\" and ._UID != \"0\""
 check "readiness keeps root's incident: the agent's own review does not replace it" test "$(overrides)" = "$o0" -a "$o0" -ge 1
+# The agent's records count only from its unit (journald's trusted
+# fields): a diagnosis report an unprivileged user writes in t1's name is
+# not in t1's diagnostics history.
+reports() { agent-admin readiness t1 patch-errata | jq '.diagnostics.reports'; }
+r0=$(reports)
+as_nobody logger --journald <<EOF
+MESSAGE=forged diagnosis report
+SYSLOG_IDENTIFIER=agent-t1
+AGENT_CONTRACT=1
+AGENT_NAME=t1
+AGENT_EVENT=diagnosis.report
+AGENT_INVOCATION=e-forged-by-nobody
+AGENT_REPORT={"kind":"diagnosis","hypotheses":[{"id":"h1","text":"forged"}],"evidence":[]}
+EOF
+check "a report written in t1's name by another user is in the journal" eventually 10 journal_has t1 diagnosis.report \
+	'.AGENT_INVOCATION == "e-forged-by-nobody" and ._UID != "0"'
+check "readiness does not count it as t1's" test "$(reports)" = "$r0"
 check "promote with a window of another day" agent-admin promote t1 patch-errata --envelope "$work/other.yaml" --despite-readiness --reason "functional test"
 check "outside its window, the change waits for an approval" asks_and_deny
 check "agent-admin demote t1 patch-errata" agent-admin demote t1 patch-errata --reason "functional test"

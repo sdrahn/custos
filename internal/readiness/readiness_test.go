@@ -299,6 +299,47 @@ func TestForgedReviewsIgnored(t *testing.T) {
 	}
 }
 
+// An agent's own records by journald's trusted fields: its unit, or its
+// OpenShell relay's as root. An identifier and AGENT_NAME any local
+// process may write; another unit, a user's session or another agent's
+// unit with them is not the agent.
+func TestByAgent(t *testing.T) {
+	own := func(f map[string]string) Record {
+		r := Record{"AGENT_NAME": "kl", "SYSLOG_IDENTIFIER": "agent-kl"}
+		for k, v := range f {
+			r[k] = v
+		}
+		return r
+	}
+	for _, r := range []Record{
+		own(map[string]string{"_UID": "981", "_SYSTEMD_UNIT": "agent@kl.service"}),
+		own(map[string]string{"_UID": "0", "_SYSTEMD_UNIT": "agent-openshell@kl.service", "_COMM": RelayComm}),
+	} {
+		if !ByAgent(r, "kl") {
+			t.Errorf("the agent's own: %v", r)
+		}
+	}
+	for _, r := range []Record{
+		own(nil),
+		own(map[string]string{"_UID": "1000", "_SYSTEMD_UNIT": "session-3.scope"}),
+		own(map[string]string{"_UID": "0", "_SYSTEMD_UNIT": "sshd.service"}),
+		own(map[string]string{"_UID": "1000", "_SYSTEMD_UNIT": "user@1000.service", "_SYSTEMD_USER_UNIT": "agent@kl.service"}),
+		own(map[string]string{"_UID": "982", "_SYSTEMD_UNIT": "agent@kf.service"}),
+		own(map[string]string{"_UID": "0", "_SYSTEMD_UNIT": "agent-openshell@kf.service"}),
+		// The relay's unit, but not as root: OpenShell's log command.
+		own(map[string]string{"_UID": "980", "_SYSTEMD_UNIT": "agent-openshell@kl.service"}),
+		own(map[string]string{"_SYSTEMD_UNIT": "agent@kl.service", "SYSLOG_IDENTIFIER": "custos-promotion"}),
+		own(map[string]string{"_SYSTEMD_UNIT": "agent@kl.service", "AGENT_NAME": "kf"}),
+	} {
+		if ByAgent(r, "kl") {
+			t.Errorf("not the agent's: %v", r)
+		}
+	}
+	if ByAgent(Record{"_SYSTEMD_UNIT": "agent@.service", "SYSLOG_IDENTIFIER": "agent-"}, "") {
+		t.Error("no name")
+	}
+}
+
 // The diagnostics history: the last report and the last feedback per
 // activity; feedback only from root's records.
 func TestDiagnosticsOf(t *testing.T) {
@@ -395,6 +436,32 @@ func TestParseResults(t *testing.T) {
 	if len(rs) != 2 || rs[0].Tool != "zypp__patch" || rs[0].Outcome != "tool_error" || rs[0].Error != "exit 4" || rs[0].ApprovalID != "a-1" ||
 		rs[0].Invocation != "e-1" || rs[0].CallID != "c2" || rs[1].Invocation != "" || rs[0].At.IsZero() {
 		t.Errorf("%+v", rs)
+	}
+	// The agent sets the progress token: parts that are no activity and
+	// call ids name no activity (security review before 1.0, R1).
+	for tok, want := range map[string][2]string{
+		"custos:e-1/c2":                    {"e-1", "c2"},
+		"custos:e-0d90/call_9f3A.x:1":      {"e-0d90", "call_9f3A.x:1"},
+		"custos:custos-step-1-e-1/adk-c-1": {"custos-step-1-e-1", "adk-c-1"},
+		"custos:-h/c1":                     {},
+		"custos:--reason=x/c1":             {},
+		"custos:e-1/--help":                {},
+		"custos:e-1/-h":                    {},
+		"custos:e-1":                       {},
+		"custos:/c1":                       {},
+		"custos:e-1/":                      {},
+		"custos:e 1/c1":                    {},
+		"custos:e-1/c1 x":                  {},
+		"custos:e-1/c/1":                   {},
+	} {
+		rs := ParseResults([]byte(msg(map[string]any{"audit": true, "msg": "mcp", "event": "mcp-result", "sub": "agent-pp", "server": "zypp",
+			"name": "patch", "outcome": "ok", "progress_token": tok})), "agent-pp")
+		if len(rs) != 1 || rs[0].Invocation != want[0] || rs[0].CallID != want[1] {
+			t.Errorf("%q: %+v, want %q", tok, rs, want)
+		}
+	}
+	if !ValidActivity("e-33b0cafe") || ValidActivity("-h") || !ValidCall("c1") || ValidCall("-c1") || ValidCall(strings.Repeat("c", 129)) {
+		t.Error("ValidActivity, ValidCall")
 	}
 	if d := ParseDecisions([]byte(gw), "agent-pp"); d["a-1"].Outcome != "tool_error" || !d["a-1"].OK {
 		t.Errorf("%+v", d)

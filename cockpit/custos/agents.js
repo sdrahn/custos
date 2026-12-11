@@ -552,8 +552,11 @@ function categoriesSection(a, data) {
                     const verdict = (v, label, cls) => {
                         const b = el("button", { class: cls }, label);
                         b.addEventListener("click", () => {
-                            const args = ["review", a.name, cat, x.activity, x.call, v];
-                            if (reason.value.trim()) args.push("--reason", reason.value.trim());
+                            // The activity and call ids are the agent's: options
+                            // first, the arguments after "--", so that none of
+                            // them is read as an option (as -h, the help).
+                            const args = ["review", ...(reason.value.trim() ? ["--reason", reason.value.trim()] : []),
+                                          "--", a.name, cat, x.activity, x.call, v];
                             act(b, "Reviewing " + x.tool, () => admin(args).then(k.used));
                         });
                         return b;
