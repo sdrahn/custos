@@ -299,6 +299,47 @@ func TestForgedReviewsIgnored(t *testing.T) {
 	}
 }
 
+// An agent's own records by journald's trusted fields: its unit, or its
+// OpenShell relay's as root. An identifier and AGENT_NAME any local
+// process may write; another unit, a user's session or another agent's
+// unit with them is not the agent.
+func TestByAgent(t *testing.T) {
+	own := func(f map[string]string) Record {
+		r := Record{"AGENT_NAME": "kl", "SYSLOG_IDENTIFIER": "agent-kl"}
+		for k, v := range f {
+			r[k] = v
+		}
+		return r
+	}
+	for _, r := range []Record{
+		own(map[string]string{"_UID": "981", "_SYSTEMD_UNIT": "agent@kl.service"}),
+		own(map[string]string{"_UID": "0", "_SYSTEMD_UNIT": "agent-openshell@kl.service", "_COMM": RelayComm}),
+	} {
+		if !ByAgent(r, "kl") {
+			t.Errorf("the agent's own: %v", r)
+		}
+	}
+	for _, r := range []Record{
+		own(nil),
+		own(map[string]string{"_UID": "1000", "_SYSTEMD_UNIT": "session-3.scope"}),
+		own(map[string]string{"_UID": "0", "_SYSTEMD_UNIT": "sshd.service"}),
+		own(map[string]string{"_UID": "1000", "_SYSTEMD_UNIT": "user@1000.service", "_SYSTEMD_USER_UNIT": "agent@kl.service"}),
+		own(map[string]string{"_UID": "982", "_SYSTEMD_UNIT": "agent@kf.service"}),
+		own(map[string]string{"_UID": "0", "_SYSTEMD_UNIT": "agent-openshell@kf.service"}),
+		// The relay's unit, but not as root: OpenShell's log command.
+		own(map[string]string{"_UID": "980", "_SYSTEMD_UNIT": "agent-openshell@kl.service"}),
+		own(map[string]string{"_SYSTEMD_UNIT": "agent@kl.service", "SYSLOG_IDENTIFIER": "custos-promotion"}),
+		own(map[string]string{"_SYSTEMD_UNIT": "agent@kl.service", "AGENT_NAME": "kf"}),
+	} {
+		if ByAgent(r, "kl") {
+			t.Errorf("not the agent's: %v", r)
+		}
+	}
+	if ByAgent(Record{"_SYSTEMD_UNIT": "agent@.service", "SYSLOG_IDENTIFIER": "agent-"}, "") {
+		t.Error("no name")
+	}
+}
+
 // The diagnostics history: the last report and the last feedback per
 // activity; feedback only from root's records.
 func TestDiagnosticsOf(t *testing.T) {

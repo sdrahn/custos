@@ -22,12 +22,13 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/sdrahn/custos/internal/config"
 )
 
-// Dir is where the entries are, the server's account's (0750).
+// Dir is where the entries are, the server's account's (0700).
 const Dir = "/var/lib/custos/knowledge"
 
 const (
@@ -139,7 +140,11 @@ func NewID() string {
 
 // Check is what a proposal must hold, before its sources are looked up:
 // a text of at most MaxText bytes on one subject, what it applies to,
-// and the activities it rests on.
+// and the activities it rests on. The text has no control characters but
+// the newline, and no format characters (unicode.Cf: bidirectional
+// overrides and isolates, zero-width characters): those would make it
+// read differently to the person who approves it than to the agents
+// that find it, and hide a copied quote from Copies.
 func Check(text string, to AppliesTo, sources []Source) error {
 	t := strings.TrimSpace(text)
 	switch {
@@ -149,8 +154,10 @@ func Check(text string, to AppliesTo, sources []Source) error {
 		return fmt.Errorf("text: %d bytes, at most %d", len(t), MaxText)
 	case !utf8.ValidString(t):
 		return errors.New("text: not UTF-8")
-	case strings.ContainsFunc(t, func(r rune) bool { return r < 0x20 && r != '\n' || r == 0x7f }):
+	case strings.ContainsFunc(t, func(r rune) bool { return unicode.Is(unicode.Cc, r) && r != '\n' }):
 		return errors.New("text: has control characters")
+	case strings.ContainsFunc(t, func(r rune) bool { return unicode.Is(unicode.Cf, r) }):
+		return errors.New("text: has format characters (bidirectional or zero-width), which read differently than they look")
 	}
 	if len(to.Units)+len(to.Playbooks) == 0 {
 		return errors.New("applies_to: name the units or playbooks the learning is about")
@@ -198,7 +205,8 @@ func Check(text string, to AppliesTo, sources []Source) error {
 const QuoteMin = 20
 
 // Copies says whether text has one of the quotes (compared with runs of
-// white space as one space, ignoring case): an entry says what was
+// white space as one space, ignoring case and format characters, which
+// show as nothing): an entry says what was
 // learnt in its own words, never as tool output, which an injection
 // would ride on.
 func Copies(text string, quotes []string) (string, bool) {
@@ -211,7 +219,15 @@ func Copies(text string, quotes []string) (string, bool) {
 	return "", false
 }
 
-func fold(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
+func fold(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
+	return strings.ToLower(strings.Join(strings.Fields(s), " "))
+}
 
 // Store is the entries in a directory.
 type Store struct{ Dir string }
