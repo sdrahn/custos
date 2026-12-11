@@ -20,7 +20,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/sdrahn/custos/internal/admin"
 	"github.com/sdrahn/custos/internal/host"
@@ -100,6 +102,10 @@ type client struct {
 	http   *http.Client
 	// midLine: the agent's text left the cursor inside a line.
 	midLine bool
+	// lead: the blanks a line of the agent's text starts with, held back
+	// until its first visible character says whether the line could pass
+	// for a note (see text).
+	lead strings.Builder
 }
 
 // send posts one message of the thread and prints its answer as it
@@ -123,7 +129,7 @@ func (c *client) send(text string) error {
 		return errors.New("the agent is still working on the previous message of this thread (its answer is in the agent's activities): send again when it has finished")
 	case resp.StatusCode != http.StatusOK:
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("the agent answered %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+		return fmt.Errorf("the agent answered %d: %s", resp.StatusCode, escape(strings.TrimSpace(string(b)), true))
 	}
 	runErr, err := c.events(resp.Body)
 	c.endLine()
@@ -150,11 +156,7 @@ func (c *client) events(r io.Reader) (runErr error, err error) {
 		}
 		switch str(e, "type") {
 		case "TEXT_MESSAGE_CONTENT":
-			d := str(e, "delta")
-			fmt.Fprint(c.out, d)
-			if d != "" {
-				c.midLine = !strings.HasSuffix(d, "\n")
-			}
+			c.text(str(e, "delta"))
 		case "TEXT_MESSAGE_END":
 			c.endLine()
 		case "TOOL_CALL_START":
@@ -183,23 +185,87 @@ func (c *client) events(r io.Reader) (runErr error, err error) {
 			if msg == "" {
 				msg = "the run failed"
 			}
-			runErr = errors.New(msg)
+			runErr = errors.New(escape(msg, true))
 		}
 	}
 	return runErr, sc.Err()
 }
 
-// note prints a line of its own about the run, not the agent's text.
+// note prints a line of its own about the run, not the agent's text:
+// two blanks and "[". Its arguments come from the agent's events and are
+// escaped, line breaks too, so that a note stays one line.
 func (c *client) note(format string, args ...any) {
 	c.endLine()
+	for i, v := range args {
+		args[i] = escape(fmt.Sprint(v), true)
+	}
 	fmt.Fprintf(c.out, "  "+format+"\n", args...)
 }
 
+// text prints a piece of the agent's text, escaped (see escape). A line
+// of it that starts with blanks and then "[" gets a backslash in front, so
+// that it cannot pass for one of the notes. The pieces of a stream split
+// lines anywhere: the blanks at the start of a line wait in c.lead for
+// the character after them.
+func (c *client) text(d string) {
+	var b strings.Builder
+	for _, r := range d {
+		if !c.midLine && r != '\n' && (unicode.IsSpace(r) || unicode.Is(unicode.Cf, r)) {
+			c.lead.WriteRune(r)
+			continue
+		}
+		if !c.midLine && r == '[' && c.lead.Len() > 0 {
+			b.WriteByte('\\')
+		}
+		b.WriteString(escape(c.lead.String(), false))
+		c.lead.Reset()
+		b.WriteString(escape(string(r), false))
+		c.midLine = r != '\n'
+	}
+	fmt.Fprint(c.out, b.String())
+}
+
 func (c *client) endLine() {
+	if c.lead.Len() > 0 {
+		fmt.Fprint(c.out, escape(c.lead.String(), false))
+		c.lead.Reset()
+		c.midLine = true
+	}
 	if c.midLine {
 		fmt.Fprintln(c.out)
 		c.midLine = false
 	}
+}
+
+// escape makes the characters of s that a terminal would act on, rather
+// than show, visible in Go's quoted form (ESC as \x1b, U+202E as \u202e):
+// the C0 controls but line feed and tab, DEL, the C1 controls, and the
+// bidirectional marks, embeddings, overrides and isolates, which reorder
+// what is read. Escape sequences of the agent's text (or of a tool's
+// output it repeats) thus cannot move the cursor, rewrite or hide what
+// was printed, set the window's title or write the clipboard (OSC 52).
+// oneLine escapes line feed and tab, too. A rune at a time, so the pieces
+// of a stream are escaped alike, however they are split.
+func escape(s string, oneLine bool) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '\n' || r == '\t':
+			if !oneLine {
+				b.WriteRune(r)
+				continue
+			}
+		case r < 0x20, r >= 0x7f && r <= 0x9f,
+			r == 0x061c, r == 0x200e, r == 0x200f,
+			r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+		default:
+			b.WriteRune(r)
+			continue
+		}
+		q := strconv.QuoteRune(r)
+		b.WriteString(q[1 : len(q)-1])
+	}
+	return b.String()
 }
 
 func str(m map[string]any, k string) string {

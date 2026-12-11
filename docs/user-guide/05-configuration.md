@@ -282,6 +282,12 @@ Two: SUSE-2026-4411 (openssl) and SUSE-2026-4417 (curl).
 caller's); `--message TEXT` sends one message, prints the answer and
 ends, for scripts. A message whose run failed makes the exit status 1.
 
+The lines indented by two blanks and starting with `[` are the chat's
+own notes. A line of the agent's text that would start that way gets a
+`\` in front, and control characters in what the agent sends (escape
+sequences, for example) are shown in Go's quoted form, such as `\x1b`,
+instead of acting on the terminal.
+
 ## Schedules {#schedules}
 
 Each schedule runs the agent with a prompt at times given as a systemd
