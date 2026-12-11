@@ -3,13 +3,21 @@
     osc service manualrun
   to refresh the source tarball, the version and vendor.tar.gz (the Go
   modules; OBS builds have no network access), then commit.
+
+  Release branch: fetches release-1.0 and takes the version from its
+  latest tag; it needs that tag before the first build. An RPM version
+  cannot hold "-", so a release candidate's tag becomes a version with
+  "~" (v1.0.0-rc1 -> 1.0.0~rc1), which sorts before 1.0.0. The commit
+  for v1.0.0 makes the rewrite "v(.*)" -> "\1" again.
 -->
 <services>
   <service name="tar_scm" mode="manual">
     <param name="url">https://github.com/sdrahn/custos.git</param>
     <param name="scm">git</param>
-    <param name="revision">main</param>
-    <param name="versionformat">1.0.0+git%cd.%h</param>
+    <param name="revision">release-1.0</param>
+    <param name="versionformat">@PARENT_TAG@</param>
+    <param name="versionrewrite-pattern">v([0-9.]+)-(rc[0-9]+)</param>
+    <param name="versionrewrite-replacement">\1~\2</param>
     <param name="filename">custos</param>
     <param name="exclude">.git</param>
     <param name="exclude">.github</param>

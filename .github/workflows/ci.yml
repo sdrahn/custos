@@ -18,7 +18,10 @@ env:
   # mcp-gateway, which the agents' tools, policy and approvals come from:
   # its packages for the VM test and its policy for the policy tests.
   GATEWAY_REPO: sdrahn/mcp-gateway
-  GATEWAY_REF: main
+  # The release branch builds against an mcp-gateway release: v2.2.0, the
+  # one main was tested with when release-1.0 was made (custos 1.0
+  # requires 1.17.2 or later).
+  GATEWAY_REF: v2.2.0
   # mcp-docs, which serves custos-docs's guide to agents.
   MCP_DOCS_MODULE: github.com/sdrahn/mcp-docs/cmd/mcp-docs@main
 
