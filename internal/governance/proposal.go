@@ -43,11 +43,17 @@ func (g *Governor) Proposal(invocation, callID string) *gateway.Proposal {
 	if in.act.Root.Activity != in.act.ID {
 		p.Context["started in"] = in.act.Root.Agent + " (" + in.act.Root.Activity + ")"
 	}
+	if r := in.act.Origin.Report; r != nil {
+		p.Context["report from"] = r.Agent + " (" + r.Activity + ")"
+	}
 	if in.act.Playbook != "" {
 		p.Context["playbook"] = in.act.Playbook
 	}
 	for _, s := range c.SuspectedInjection {
 		w := fmt.Sprintf("Suspected prompt injection: the output of %s (%s) %s", s.Tool, s.CallID, s.Sign)
+		if in.handed != nil && s.CallID == in.handed.callID && s.Tool == in.handed.tool {
+			w = fmt.Sprintf("Suspected prompt injection: the diagnosis report of %s (%s), handed over with the task, %s", in.act.Origin.Report.Agent, s.CallID, s.Sign)
+		}
 		if s.Quote != "" {
 			w += ": “" + s.Quote + "”"
 		}

@@ -80,7 +80,15 @@ type Origin struct {
 	Event    string `json:"event,omitempty"`    // events only: the agent's event (§14)
 	// Report is the activity whose diagnosis report a delegation handed
 	// over with the task (§9): delegations only.
-	Report *Ref `json:"report,omitempty"`
+	Report *HandedRef `json:"report,omitempty"`
+}
+
+// HandedRef is the activity whose diagnosis report was handed over with
+// a delegated task (§9), and the signs of a prompt injection the host
+// found in that report when the activity started (injection.go).
+type HandedRef struct {
+	Ref
+	SuspectedInjection []Suspicion `json:"suspected_injection,omitempty"`
 }
 
 // Ref names an activity of an agent, possibly on another agent.
@@ -160,7 +168,11 @@ type Start struct {
 	Steps    []Step
 	// Tools, for a playbook, are the gateway's tools the model is shown
 	// in the activity (§14c): the playbook's. Nil: every tool.
-	Tools  []string
+	Tools []string
+	// Report is the diagnosis report handed over with a delegated task
+	// (§9, Origin.Report), as the model is given it: checked for signs of
+	// a prompt injection like a tool's output.
+	Report *Report
 	Parent *Ref
 	Root   *Ref
 	Cancel context.CancelFunc
@@ -206,6 +218,9 @@ type invocation struct {
 	// only are the gateway's tools the model is shown (a playbook's);
 	// nil: every tool.
 	only map[string]bool
+	// handed is the report handed over with the task (Start.Report), as
+	// text: what the model read before every call of the activity.
+	handed *toolResult
 	// callIDs are the IDs of the model's tool calls so far (uniqueCallIDs).
 	callIDs map[string]bool
 }
