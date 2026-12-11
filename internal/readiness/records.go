@@ -5,10 +5,26 @@ package readiness
 
 import (
 	"encoding/json"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
 )
+
+var (
+	// activityRE is an activity id's form (ADK invocation ids, e-<uuid>),
+	// as agent-admin feedback takes it.
+	activityRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,79}$`)
+	// callRE is a call id's form: ADK's or the model endpoint's
+	// (call_<uuid>, a provider's own), or the host's (custos-step-N-…).
+	callRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
+)
+
+// ValidActivity says whether id has an activity id's form.
+func ValidActivity(id string) bool { return activityRE.MatchString(id) }
+
+// ValidCall says whether id has a call id's form.
+func ValidCall(id string) bool { return callRE.MatchString(id) }
 
 // ParseRecords reads journalctl -o json lines.
 func ParseRecords(b []byte) []Record {
@@ -96,7 +112,13 @@ func ParseResults(b []byte, principal string) []Result {
 		res := Result{Tool: msg.Server + "__" + msg.Name, Outcome: msg.Outcome, Error: msg.Error,
 			ApprovalID: msg.ApprovalID, Grant: msg.Grant, DecisionID: msg.DecisionID, At: At(r)}
 		if tok, ok := strings.CutPrefix(msg.ProgressToken, "custos:"); ok {
-			res.Invocation, res.CallID, _ = strings.Cut(tok, "/")
+			// The agent sets the token: one whose parts are no activity
+			// and call ids names no activity (the action is reviewed on
+			// the gateway), rather than an argument that reads as an
+			// option to agent-admin review.
+			if inv, call, ok := strings.Cut(tok, "/"); ok && ValidActivity(inv) && ValidCall(call) {
+				res.Invocation, res.CallID = inv, call
+			}
 		}
 		out = append(out, res)
 	}

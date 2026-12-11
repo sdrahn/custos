@@ -10,7 +10,8 @@ import (
 // for, each with its synopsis and what it does. A paragraph that starts
 // with two spaces is printed as it is (a list, an example); the others
 // are wrapped. "agent-admin help" prints all of it, "agent-admin help
-// COMMAND" and "COMMAND --help" one command's, and a command line that is
+// COMMAND" and "COMMAND --help" (--help right after the name) one
+// command's, and a command line that is
 // not understood shows the command's synopsis.
 type helpEntry struct {
 	synopsis string
@@ -196,7 +197,7 @@ const usageLine = "usage: agent-admin COMMAND [ARGUMENT…]\n       agent-admin 
 var usage = func() string {
 	var b strings.Builder
 	b.WriteString(usageLine + "\n\n")
-	b.WriteString(wrap("Run as root. Where a command reads a FILE, - is standard input. agent-admin help COMMAND shows one command.", "") + "\n")
+	b.WriteString(wrap("Run as root. Where a command reads a FILE, - is standard input; an argument that starts with - comes after --. agent-admin help COMMAND, or COMMAND --help, shows one command.", "") + "\n")
 	for _, g := range help {
 		b.WriteString("\n" + g.title + "\n")
 		for i, e := range g.entries {

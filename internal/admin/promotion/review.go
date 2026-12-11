@@ -105,6 +105,14 @@ func Review(a *admin.Admin, name, cat, activity, call, verdict, by, reason strin
 	default:
 		return fmt.Errorf("verdict %q: want ok or incident", verdict)
 	}
+	// The ids come from the agent (its progress token, its records). An
+	// action without an activity is the gateway's to review (below).
+	if activity != "" && !activityRE.MatchString(activity) {
+		return fmt.Errorf("%q is not an activity id", activity)
+	}
+	if activity != "" && !readiness.ValidCall(call) {
+		return fmt.Errorf("%q is not a call id", call)
+	}
 	d, recs, gw, _, err := reviewData(a, name)
 	if err != nil {
 		return err

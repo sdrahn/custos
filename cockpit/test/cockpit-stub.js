@@ -655,8 +655,18 @@
                                      posture.enablement = { state: "categories", record: "n-3", changed_by: by + " now", enabled: was.filter(c => !cats.includes(c)) };
                                  }
                              }
+                             // review (a verdict) and feedback take ids from the
+                             // agent and the journal: options first, the arguments
+                             // after "--" (security review before 1.0, R1).
+                             const afterDashes = n => {
+                                 const i = args.indexOf("--");
+                                 return i > 1 && args.length - i - 1 === n && !args.slice(2, i).some((x, j, o) => !x.startsWith("--") && !(j > 0 && o[j - 1].startsWith("--")))
+                                     ? args.slice(i + 1) : null;
+                             };
                              if (cmd === "feedback") {
-                                 if (args.includes("h9=confirmed")) return Promise.reject(new Error("agent-admin: the report of " + arg + " has no hypothesis \"h9\"")).then(ok, bad);
+                                 const pos = afterDashes(2);
+                                 if (!pos) return Promise.reject(new Error("stub: feedback: want options, then -- NAME ACTIVITY: " + args.join(" "))).then(ok, bad);
+                                 if (args.includes("h9=confirmed")) return Promise.reject(new Error("agent-admin: the report of " + pos[1] + " has no hypothesis \"h9\"")).then(ok, bad);
                                  (window.__feedback = window.__feedback || []).push(args.slice(2));
                              }
                              if (cmd === "remove-credential") {
@@ -702,9 +712,10 @@
                                      "patch-errata": { mode: "bounded", actions: 0, reviewed: 0, pending: [] } } })).then(ok, bad);
                              }
                              if (cmd === "review") {
-                                 const [cat, activity, , verdict] = args.slice(3, 7);
-                                 const flags = args.slice(7);
-                                 if (verdict === "incident" && !flags.includes("--reason")) {
+                                 const pos = afterDashes(5);
+                                 if (!pos) return Promise.reject(new Error("stub: review: want options, then -- NAME CATEGORY ACTIVITY CALL VERDICT: " + args.join(" "))).then(ok, bad);
+                                 const [, cat, activity, , verdict] = pos;
+                                 if (verdict === "incident" && !args.slice(0, args.indexOf("--")).includes("--reason")) {
                                      return Promise.reject(new Error("agent-admin: an incident needs --reason TEXT: why it should not have run")).then(ok, bad);
                                  }
                                  toReview = toReview.filter(x => x.activity !== activity);

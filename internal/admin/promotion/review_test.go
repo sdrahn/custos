@@ -88,6 +88,29 @@ func TestReviewRefuses(t *testing.T) {
 	}
 }
 
+// The activity and call ids come from the agent: one that is not an id
+// (an option, "-h", "--reason=x") is refused before anything is looked
+// up (security review before 1.0, R1).
+func TestReviewRefusesWhatIsNoID(t *testing.T) {
+	a, _, j, _ := promoted(t, "")
+	j.autonomous(a.Now().Add(-time.Hour), "e-1", "ok")
+	for _, c := range []struct{ act, call, says string }{
+		{"-h", "c1", `"-h" is not an activity id`},
+		{"--reason=x", "c1", `"--reason=x" is not an activity id`},
+		{"e-1/x", "c1", "is not an activity id"},
+		{"e-1", "--help", `"--help" is not a call id`},
+		{"e-1", "c 1", "is not a call id"},
+		{"e-1", "", `"" is not a call id`},
+	} {
+		if err := Review(a, "patch-pilot", "patch-errata", c.act, c.call, "incident", "alice", "r"); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+	if err := Review(a, "patch-pilot", "patch-errata", "e-1", "c1", "ok", "alice", ""); err != nil {
+		t.Error(err)
+	}
+}
+
 // The evaluator demotes on an incident review, should the immediate
 // demotion have failed.
 // An incident review the agent wrote itself demotes nothing (and an "ok"

@@ -308,8 +308,8 @@ const cockpit_path = u => (new URL(u).hash.replace(/^#\/?/, "").split("/")[0]);
     check(true, "Should not have run needs a reason");
     await page.click("#review-e-0d90-c1 button:text-is('Fine')");
     await page.waitForFunction(() => !document.querySelector("#review-e-0d90-c1"));
-    check((await spawned("agent-admin review disk-watch config-lifecycle e-0d90 c1 ok")).some(c => c[4] === "require"),
-          "Fine records the verdict through the root bridge");
+    check((await spawned("agent-admin review -- disk-watch config-lifecycle e-0d90 c1 ok")).some(c => c[4] === "require"),
+          "Fine records the verdict through the root bridge, its arguments after -- (the agent's ids are never options)");
     await page.fill("#category-reason", "a patch broke nginx");
     await page.click("#category-config-lifecycle button:text-is('Demote')");
     await page.waitForFunction(() => document.querySelector("#category-config-lifecycle").cells[1].textContent === "supervised");
@@ -1103,8 +1103,8 @@ const cockpit_path = u => (new URL(u).hash.replace(/^#\/?/, "").split("/")[0]);
     await page.waitForTimeout(3500); // a refresh of the tab keeps what was filled in
     await page.click("#report .report-feedback button[type=submit]");
     await page.waitForFunction(() => document.querySelector("#report .report-feedback").textContent.includes("Recorded"));
-    const fb = await spawned("agent-admin feedback patch-pilot e-33b0cafe --hypothesis h1=confirmed --hypothesis h2=rejected --plan useful --executed --comment journald.conf had no limit");
-    check(fb.length === 1 && fb[0][4] === "require", "feedback is recorded with agent-admin feedback through the root bridge, as filled in");
+    const fb = await spawned("agent-admin feedback --hypothesis h1=confirmed --hypothesis h2=rejected --plan useful --executed --comment journald.conf had no limit -- patch-pilot e-33b0cafe");
+    check(fb.length === 1 && fb[0][4] === "require", "feedback is recorded with agent-admin feedback through the root bridge, as filled in, the agent and activity after --");
 
     // Running a playbook from an agent's view (§14c), as the person.
     // An agent from before 0.4.1 (no GET /v1/playbooks): every playbook on
