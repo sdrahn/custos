@@ -11,6 +11,153 @@ added by the pull request that makes the change. `tools/changelog show`
 prints them as the next release's section; a release writes them here.
 The sections below are released and stay as they are.
 
+## v1.0.0-rc1 — 2026-12-11
+
+The first release candidate of Custos 1.0. Agents work in chains and
+learn from what held up. `agent-admin chain create` sets up a triage
+agent, a planner that takes a snapper snapshot before anything changes,
+and a fixer. Each hands its work and its diagnosis report over to the
+next, as an activity of its own. Cockpit's new Chains tab shows the
+chains, their runs and who may hand over to whom. A learner agent
+proposes learnings from finished activities whose report you confirmed.
+Agents find a learning only after you approved it, in Cockpit's new
+Learnings tab or with `agent-admin knowledge`. The delegation bridge no
+longer needs the agents' users in `agent-clients`. Custos is built with
+Go 1.26 and `golang.org/x/net` 0.64.0, so the vulnerabilities in
+`x/net` that 0.9 accepted are fixed. The security review before 1.0
+(`docs/security-review-1.0.md`) went through what changed since 0.9.0.
+
+This is a release candidate: please test it, and report what you find
+before 1.0.0. The contract is still version 1 (CONTRACT.md).
+
+Upgrading from 0.9.x needs mcp-gateway 1.17.2 or later, as 0.9.18
+already did. Configurations and gateway data stay as they are, except
+for the one command below. To know:
+
+- Run `agent-admin delegation-setup` once after the update. It replaces
+  an unchanged copy of `agents.yaml` in `/etc/mcp-gateway/servers.d/`
+  with the shipped one, and takes the agents' users out of
+  `agent-clients`. `--check` shows what it would do.
+- Learnings are off until you turn them on. Copy
+  `/usr/share/custos/gateway/servers.d/knowledge.yaml` to
+  `/etc/mcp-gateway/servers.d/`, reload the gateway and give agents the
+  `knowledge` permissions (guide, chapter 9). The package adds the user
+  `custos-knowledge` for its store.
+- Building Custos needs Go 1.26. On SLES 16 and Leap 16 without it, add
+  `devel:languages:go` for the build.
+
+### Added
+
+- `agent-admin chain create NAME` creates a chain of agents: a triage
+  agent that hands its plan over to a planner, which takes a snapper
+  snapshot before anything changes and hands over to a fixer. The
+  planner's snapshots, in the new task category `snapshots`, are
+  promoted at creation (`--supervised-snapshots` keeps them needing
+  approval; `--no-planner` leaves the planner out). The chain's
+  templates are not offered for a single agent in Cockpit.
+- Cockpit has a Chains tab: each chain's agents in the order the work
+  is handed over, whether the planner is in it, its recent runs with
+  the activities handed over in them, and who may hand over to whom by
+  the agents' delegation permissions. `agent-admin chain planner NAME
+  on|off` takes the planner out of a chain or puts it back (the tab has
+  the switch too), and `agent-admin chains` lists the chains as JSON.
+- Cockpit's Learnings tab: the learnings a learner proposed, the ones
+  that wait for you first, with the activities each rests on linked to
+  their reports, its age and until when agents find it. Approve, reject
+  (with a reason) and expire run `agent-admin knowledge` through the
+  root bridge, recorded with your name. Before, only `agent-admin
+  knowledge` decided on learnings.
+- Delegation (`agents__delegate`) takes `wait: false`, which answers at
+  once while the other agent works, and `report`, which hands over a
+  diagnosis report of the chain as it was recorded. The bridge reads it
+  from the agent that wrote it, only for an agent it handed work over to
+  and only within the same chain. The other agent records it as
+  `origin.report` and checks it for signs of a prompt injection like a
+  tool's output: its approval items show the signs and the report. The
+  chain templates use both: each step of a chain is now an activity of
+  its own.
+- A store of learnings behind the gateway: the server `knowledge`
+  (`/usr/share/custos/gateway/servers.d/knowledge.yaml`, run as
+  `custos-knowledge`). A learner proposes a learning from finished
+  activities whose diagnosis report a person confirmed; agents find it
+  (`knowledge__search`) only after a person approved it with
+  `agent-admin knowledge approve`, for 90 days. `agent-admin knowledge`
+  lists, shows, approves, rejects and expires learnings, recorded with
+  the person's name.
+- The agent template `learner` (`agent-admin create learner --template
+  learner`): once a day it reads the activities that ended, with their
+  reports and your feedback, and proposes what held up as learnings for
+  you to approve. It is advisory and changes nothing; its permissions
+  are read-only, in `diagnostics`.
+- The server `knowledge` proposes each outcome once: `propose` refuses
+  an activity another learning already rests on, and `outcomes` names
+  that learning.
+
+### Changed
+
+- Agents' users are no longer members of `agent-clients`: only the
+  delegation bridge needed that, and it has an account of its own since
+  0.9.17 (`custos-delegate`). A new agent's user joins `agent-clients`
+  only while `/etc/mcp-gateway/servers.d/agents.yaml` still runs the
+  bridge as the delegating agent's user. The new command
+  `agent-admin delegation-setup` brings an existing host over: it
+  replaces an unchanged earlier copy of `agents.yaml` with the shipped
+  one (a changed one it keeps, saying what to change), then takes the
+  agents' users out of `agent-clients` and out of their sysusers files,
+  so that a reboot does not put them back. `--check` shows what it
+  would do. Run it once after the update; it replaces copying
+  `agents.yaml` by hand.
+- Building Custos needs Go 1.26 (`golang(API) >= 1.26`), for
+  `golang.org/x/net` 0.64.0; before, Go 1.25. On SLES 16 and Leap 16
+  without it, add `devel:languages:go` for the build.
+- The guide's chapter 11 opens with the identity flow at a glance: the
+  setup of an OpenShell agent's OAuth client in order, with `idp-client
+  --keycloak --apply` and the way by hand, and what happens on each call
+  at run time, from OpenShell's token grant to the gateway's checks. Both
+  are Mermaid diagrams, which mcp-docs serves as text.
+
+### Fixed
+
+- `agent-admin COMMAND --help` prints the help only with `--help` (or
+  `-h`) right after the command's name; elsewhere it is an error, and
+  `agent-admin review` refuses an activity or call id that is not one.
+  Cockpit's review buttons ("Fine", "Should not have run") and the
+  report's feedback pass the agent's ids after `--`, and the readiness
+  ignores a progress token whose parts are not ids. Before, an agent
+  could name an activity `-h`, and Cockpit reported a review or feedback
+  as recorded while agent-admin had only printed its help and nothing
+  was recorded (a "Should not have run" did not demote the category).
+- A model that repeats its tool-call IDs, as some OpenAI-compatible
+  servers and chat templates do ("0", "call_0"), no longer gets an
+  earlier call's result for a later call. Every tool call now has an ID
+  the host gives it, so its own progress token and idempotency key at
+  mcp-gateway; before, mcp-gateway answered a repeated identical call
+  from the first one's result, or refused a different one, and the
+  history sent back to the model paired the results with the wrong
+  calls.
+- The agent's session store uses `modernc.org/sqlite` 1.29.0, where
+  1.21.1 had a data race: opening connections at the same time while
+  SQLite's pool of mutexes grew could read that pool unlocked.
+
+### Security
+
+- `agent-admin readiness`, the demotion evaluator, the review queue and
+  `agent-admin feedback` count an agent's journal records only when
+  journald's trusted fields say the agent wrote them (its unit
+  `agent@<name>.service`, or its OpenShell relay). Before, any local
+  user could write records in an agent's name that counted toward its
+  readiness for promotion, or offer a forged report for feedback.
+- `agent-admin chat` shows control characters in what the agent sends
+  (its text, tool names, approval links, error messages) in Go's quoted
+  form, such as `\x1b`, and puts a `\` in front of a line of the agent's
+  text that would look like one of the chat's own notes (two blanks and
+  `[`). Before, they were printed as they came: an agent, or a tool's
+  output it repeated, could send escape sequences to the terminal of
+  whoever ran the chat (rewrite or hide lines, set the window title,
+  write the clipboard) and forge lines such as `[approval] … approved`.
+- `golang.org/x/net` 0.64.0, for GO-2026-7051 (`idna.ToASCII`, which
+  the gateway client reaches). Before, 0.58.0.
+
 ## v0.9.18 — 2026-11-26
 
 Tool calls of agents in OpenShell survive OpenShell closing the
