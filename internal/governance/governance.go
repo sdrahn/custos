@@ -206,6 +206,8 @@ type invocation struct {
 	// only are the gateway's tools the model is shown (a playbook's);
 	// nil: every tool.
 	only map[string]bool
+	// callIDs are the IDs of the model's tool calls so far (uniqueCallIDs).
+	callIDs map[string]bool
 }
 
 // History is how many ended activities are kept in memory; the journal
