@@ -19,6 +19,7 @@
     <script src="policy.js" defer></script>
     <script src="audit.js" defer></script>
     <script src="chains.js" defer></script>
+    <script src="learnings.js" defer></script>
     <script src="stop.js" defer></script>
     <script src="main.js" defer></script>
 </head>
@@ -50,6 +51,7 @@
         <button role="tab" data-tab="approvals">Approvals <span class="count count-warn" hidden></span></button>
         <button role="tab" data-tab="agents">Agents</button>
         <button role="tab" data-tab="chains">Chains</button>
+        <button role="tab" data-tab="learnings">Learnings <span class="count count-warn" hidden></span></button>
         <button role="tab" data-tab="policy">Policy</button>
         <button role="tab" data-tab="audit">Audit</button>
     </nav>
@@ -172,6 +174,23 @@
             <div id="agent-detail" hidden></div>
             <!-- The chat popup (#/agents/<name>/chat): fixed over the page, so last. -->
             <div id="chat-popup" class="card chat-popup" role="dialog" aria-labelledby="chat-popup-title" hidden></div>
+        </div>
+
+        <div id="tab-learnings" class="tab" hidden>
+            <p class="muted">What a learner proposed from the outcomes you confirmed (agent-admin knowledge). Agents
+            find a learning only once a person approved it, for 90 days. Each rests on activities whose reports you
+            confirmed: open one to see its report. Reading and deciding need administrative access; each decision is
+            recorded with your name.</p>
+            <p><label for="learnings-filter">Show</label>
+                <select id="learnings-filter">
+                    <option value="current" selected>proposed and approved</option>
+                    <option value="proposed">proposed</option>
+                    <option value="approved">approved</option>
+                    <option value="expired">expired</option>
+                    <option value="rejected">rejected</option>
+                    <option value="all">all</option>
+                </select></p>
+            <div id="learnings"></div>
         </div>
 
         <div id="tab-chains" class="tab" hidden>

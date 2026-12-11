@@ -1,6 +1,6 @@
 ---
 title: "8. Using the Custos page in Cockpit"
-description: "Who logs in, the roles (supervisor, approver, administrator), what the person's and the root session are used for, and each tab of the page: Activity, Approvals, Agents, Policy, Audit, chat and the emergency stop."
+description: "Who logs in, the roles (supervisor, approver, administrator), what the person's and the root session are used for, and each tab of the page: Activity, Approvals, Agents, Chains, Learnings, Policy, Audit, chat and the emergency stop."
 tags: [cockpit, web, ui, roles, activity, approvals, agents, policy, audit, chat]
 ---
 
@@ -259,6 +259,28 @@ access.
 delegate (`agents__delegate`), chain or not: the agent it names, or
 "any agent" for a permission without a limit, and what the gateway
 decides for it.
+
+## Learnings tab {#learnings}
+
+The learnings a learner proposed ([chapter 9](09-administration.md#learnings)),
+from `agent-admin knowledge`: the ones that wait for you first, then
+those agents find. The tab counts the ones that wait. Each shows:
+
+- its text and what it is about (units, playbooks);
+- who proposed it and when;
+- who decided on it, and until when agents find an approved one;
+- the activities it rests on, each with the evidence it cites and your
+  feedback on it. An activity opens on the Activity tab, with its
+  report.
+
+**Approve** (for an approved one, **Approve again**, 90 more days),
+**Reject** (it needs a reason) and **Expire** (for an approved one) run
+`agent-admin knowledge` through the root bridge. Each decision is
+recorded with your name. **Show** picks the states listed: rejected and
+expired learnings are hidden unless you ask for them.
+
+The store is the knowledge server's alone, so the tab reads it as root:
+without administrative access, it says so and shows nothing.
 
 ## Policy tab {#policy}
 

@@ -427,6 +427,44 @@ const gwAudit = jq => `journalctl -u mcp-gateway.service -o cat --no-pager --sin
         vm("for n in cc-triage cc-plan cc-fix; do agent-admin delete $n >/dev/null 2>&1; done");
     });
 
+    await step("the Learnings tab", async () => {
+        // Two learnings proposed from patch-pilot's activity, as the
+        // knowledge server stores them (§9a); approved and rejected in the
+        // tab through the root bridge with agent-admin knowledge, recorded
+        // as the person (#388).
+        const dir = "/var/lib/custos/knowledge";
+        const now = new Date().toISOString();
+        const ids = ["k-c0c0c0c0c0c0c0a1", "k-c0c0c0c0c0c0c0b2"];
+        const entry = (id, text) => JSON.stringify({ id, text, applies_to: { units: ["custos-test.service"] },
+            sources: [{ agent: "patch-pilot", activity: waiting, evidence: ["e1"], feedback: { by: "root", at: now, hypotheses: { h1: "confirmed" } } }],
+            state: "proposed", proposed_by: "learner", proposed: now });
+        check(vm(ids.map((id, i) => `printf '%s' '${entry(id, i ? "Restart the test service once its probe answers." : "The probe of the test service shows whether it works: check it first.")}' >${dir}/${id}.json` +
+            ` && chown custos-knowledge:custos-knowledge ${dir}/${id}.json && chmod 0644 ${dir}/${id}.json`).join(" && ") +
+            ` && (restorecon -R ${dir} || true)`) !== null, "two proposed learnings in the store");
+        await go("/learnings");
+        const first = frame().locator("#learning-" + ids[0]);
+        await first.waitFor({ timeout: 60000 });
+        check(await frame().locator("#learning-" + ids[1]).isVisible() && (await first.textContent()).includes("patch-pilot"),
+              "the tab lists them, as root, with their source");
+        await shot("learnings");
+        await frame().locator("#learning-approve-" + ids[0]).click();
+        await frame().locator(`#learning-${ids[0]}[data-state=approved]`).waitFor({ timeout: 60000 });
+        check(vm(`agent-admin knowledge show ${ids[0]} | jq -e '.state == "approved" and .decided_by == "${user}" and .expires != null' >/dev/null`) !== null,
+              "Approve: approved in the store, decided by " + user);
+        check(await vmEventually(10, `journalctl -o json --all --no-pager --since @${t0} AGENT_EVENT=knowledge.decided AGENT_KNOWLEDGE=${ids[0]} |` +
+            ` jq -e 'select(._UID == "0" and .AGENT_BY == "${user}" and .AGENT_DECISION == "approved")' >/dev/null`),
+              "journal: knowledge.decided, root's record, naming " + user);
+        await frame().locator("#learning-reason-" + ids[1]).fill("functional test");
+        await frame().locator("#learning-reject-" + ids[1]).click();
+        await frame().locator("#learning-" + ids[1]).waitFor({ state: "detached", timeout: 60000 });
+        check(vm(`agent-admin knowledge show ${ids[1]} | jq -e '.state == "rejected" and .reason == "functional test"' >/dev/null`) !== null,
+              "Reject, with a reason: rejected in the store");
+        await first.locator("a.mono").first().click();
+        await frame().locator("#activity-patch-pilot-" + waiting).waitFor({ timeout: 60000 });
+        check(true, "a source links to its activity");
+        vm(`rm -f ${ids.map(id => dir + "/" + id + ".json").join(" ")}`);
+    });
+
     await step("the emergency stop", async () => {
         await go("/activity");
         await frame().locator("#stop-all").click();

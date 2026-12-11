@@ -118,6 +118,8 @@ button.chip[aria-pressed=true] { background: var(--accent); color: var(--accent-
 
 .chain { display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; }
 .chain .sep { color: var(--muted); }
+.learning-text { font-size: 1.05em; white-space: pre-wrap; }
+.learning-sources { margin: 0.25rem 0 0.5rem 1.25rem; padding: 0; }
 .call { border-top: 1px solid var(--border); padding: 0.5rem 0; }
 .call .head { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 .call .head .badge { margin-left: auto; }
