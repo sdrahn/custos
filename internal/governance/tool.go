@@ -73,7 +73,7 @@ func (g *Governor) beforeTool(tctx agent.ToolContext, t tool.Tool, args map[stri
 		f["PLAYBOOK_STEP"] = strconv.Itoa(c.PlaybookStep)
 	}
 	if in != nil && c.PlaybookStep == 0 {
-		if c.SuspectedInjection = suspect(t.Name(), argStrings(args), in.lastResults(c.CallID)); len(c.SuspectedInjection) > 0 {
+		if c.SuspectedInjection = in.suspect(t.Name(), args, c.CallID); len(c.SuspectedInjection) > 0 {
 			f["SUSPECTED_INJECTION"] = suspicionText(c.SuspectedInjection)
 		}
 	}
@@ -214,7 +214,7 @@ func (g *Governor) OnGatewayLog(_ context.Context, p *mcp.LoggingMessageParams) 
 		f["SESSION"], f["INVOCATION"], f["CALL_ID"] = call.Session, call.Invocation, call.CallID
 		if in := g.inv[call.Invocation]; in != nil {
 			f["USER"] = in.user
-			call.Preceding = preceding(in.lastResults(call.CallID), call.SuspectedInjection)
+			call.Preceding = preceding(in.read(call.CallID), call.SuspectedInjection)
 		}
 		if len(call.SuspectedInjection) > 0 {
 			f["SUSPECTED_INJECTION"] = suspicionText(call.SuspectedInjection)
