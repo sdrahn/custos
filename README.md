@@ -127,15 +127,17 @@ Released: 0.9.18 (branch `release-0.9`), and 1.0.0-rc1, a release candidate (bra
 
 | Part | State |
 |---|---|
-| Contract (Parts I–III) | draft 1 |
+| Contract (Parts I–III) | draft 1 (contract version `1`) |
 | Launcher, governance plugin, AG-UI, control API, `agent-admin` | implemented, unit- and end-to-end-tested |
-| Autonomy-mode policy | implemented, tested against mcp-gateway's policy with OPA 1.22 |
-| Delegation bridge | implemented; not yet tested against a running gateway |
-| systemd units | written, `systemd-analyze verify` clean |
-| SELinux module | written, not yet built or run on SLES 16 / Leap 16 |
-| OBS packaging | spec and services written, with the `-tests` subpackage; first OBS build to do |
-| Functional tests (`custos-tests`, openQA) | written; not yet run on SLES 16 / Leap 16 |
-| User guide (`custos-docs`) | 13 chapters; structure and links checked by `make check`, served by mcp-docs in CI |
-| Cockpit page (`custos-cockpit`) | Activity, Approvals, Agents and Policy tabs implemented, the emergency stop, chat, and creating, editing and deleting agents too; smoke-tested against a stub of Cockpit and tested in a real Cockpit in the Leap 16 VM (CI job `cockpit-vm`) |
+| Autonomy-mode policy | implemented, tested against mcp-gateway's policy with OPA (CI job `policy`) and in the functional tests |
+| Delegation bridge, chains | implemented; tested against a running mcp-gateway in the functional tests, and between agents in OpenShell |
+| Knowledge server (learnings) | implemented; tested against a running mcp-gateway in the functional tests |
+| Agents in OpenShell | OpenShell 0.1.11, with Podman, Docker and the systemd compute driver; tested in CI (jobs `openshell`, `openshell-podman`, `openshell-systemd`) |
+| systemd units | `systemd-analyze verify` clean; run in the functional tests |
+| SELinux module | built with the packages; run enforcing in the functional tests on openSUSE Leap 16.0 |
+| OBS packaging | spec and services written, with the `-tests` subpackage; the packages built in openSUSE Leap 16.0 as OBS builds them (CI job `opensuse`) |
+| Functional tests (`custos-tests`, openQA) | run in CI on openSUSE Leap 16.0 in a VM, SELinux enforcing (jobs `vm`, `airgap`, `cockpit-vm`, `openshell-podman`, `openshell-systemd`) |
+| User guide (`custos-docs`) | 14 chapters; structure and links checked by `make check`, served by mcp-docs in CI |
+| Cockpit page (`custos-cockpit`) | Activity, Approvals, Agents, Chains, Learnings, Policy and Audit tabs, the emergency stop, chat, and creating, editing and deleting agents; smoke-tested against a stub of Cockpit and tested in a real Cockpit in the Leap 16 VM (CI job `cockpit-vm`) |
 
 See [packaging/suse/README.md](packaging/suse/README.md) for building on OBS.
