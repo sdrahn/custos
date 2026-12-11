@@ -417,6 +417,67 @@ func TestToolCallLimit(t *testing.T) {
 	}
 }
 
+// TestRepeatedCallIDs: a model that repeats its tool-call IDs, in one
+// answer and from one turn to the next, as some chat templates do, or
+// uses one of the host's own. Every call has an ID of its own, so its own progress token and idempotency
+// key at the gateway (CONTRACT.md §7), and runs; each result reaches the
+// history next to its own call, not an earlier call's with the same ID.
+func TestRepeatedCallIDs(t *testing.T) {
+	e := newEnv(t,
+		func(*model.LLMRequest) *genai.Content {
+			return &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{
+				{FunctionCall: &genai.FunctionCall{ID: "0", Name: "zypp__list_updates", Args: map[string]any{"n": 1}}},
+				{FunctionCall: &genai.FunctionCall{ID: "0", Name: "zypp__list_updates", Args: map[string]any{"n": 2}}},
+			}}
+		},
+		testutil.Call("0", "zypp__list_updates", map[string]any{"n": 3}),
+		testutil.Call("custos-report-nudge-x", "zypp__list_updates", map[string]any{"n": 4}),
+		testutil.Text("Nothing to patch."),
+	)
+	e.do("POST", "/v1/activities", "0:root", map[string]any{"prompt": "check", "wait": true})
+	if ran := e.gw.Ran(); len(ran) != 4 {
+		t.Fatalf("ran %v", ran)
+	}
+	toks := e.gw.CallTokens()
+	seen := map[string]bool{}
+	for _, tok := range toks {
+		if seen[tok] || strings.Contains(tok, "/custos-") {
+			t.Errorf("progress tokens %q: repeated, or an ID of the host's own", toks)
+		}
+		seen[tok] = true
+	}
+	if len(toks) != 4 {
+		t.Errorf("progress tokens %q", toks)
+	}
+	// The last request's history: each call answered by its own result.
+	calls := map[string]float64{}
+	answered := 0
+	for _, c := range e.m.Calls[len(e.m.Calls)-1].Contents {
+		for _, p := range c.Parts {
+			if fc := p.FunctionCall; fc != nil {
+				if _, dup := calls[fc.ID]; dup {
+					t.Errorf("call ID %s twice in the history", fc.ID)
+				}
+				n, _ := fc.Args["n"].(float64)
+				if i, ok := fc.Args["n"].(int); ok {
+					n = float64(i)
+				}
+				calls[fc.ID] = n
+			}
+			if r := p.FunctionResponse; r != nil {
+				b, _ := json.Marshal(r.Response)
+				if n, ok := calls[r.ID]; !ok || !strings.Contains(string(b), fmt.Sprintf(`{\"n\":%g}`, n)) {
+					t.Errorf("result %s %s: not its call's (n=%g)", r.ID, b, n)
+				}
+				answered++
+			}
+		}
+	}
+	if len(calls) != 4 || answered != 4 {
+		t.Errorf("history: %d calls, %d results", len(calls), answered)
+	}
+}
+
 func TestClientTools(t *testing.T) {
 	e := newEnv(t,
 		func(req *model.LLMRequest) *genai.Content {
