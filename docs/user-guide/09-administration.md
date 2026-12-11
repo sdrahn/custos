@@ -678,8 +678,10 @@ agent-admin knowledge reject k-3f2a9c0d1e4b5a67 --reason "it quotes the log in o
 agent-admin knowledge expire k-3f2a9c0d1e4b5a67 --reason "nginx was replaced"
 ```
 
-An approval holds for 90 days; approving it again renews it. Each
-decision is recorded with your name (`knowledge.decided`,
+Cockpit's Learnings tab ([chapter 8](08-cockpit.md#learnings)) does the
+same, with the activities each learning rests on linked to their
+reports. An approval holds for 90 days; approving it again renews it.
+Each decision is recorded with your name (`knowledge.decided`,
 `knowledge.expired`). A learning an agent finds is advice for it to
 check against what it sees, never a permission: learnings never promote
 a category or change what an agent may do. They are kept in

@@ -1336,6 +1336,60 @@ const cockpit_path = u => (new URL(u).hash.replace(/^#\/?/, "").split("/")[0]);
     await page.waitForFunction(() => document.querySelector("#chains").textContent.includes("No chains"));
     check(true, "no chains: says how to make one");
 
+    // Learnings tab (§9a, #388): what waits for a person first, the
+    // sources linked to their activities, and approve, reject and expire
+    // through the root bridge with agent-admin knowledge, as the person.
+    await page.goto(url + "?learnings#/learnings");
+    await page.waitForSelector("#learning-k-00000000000000a1");
+    const shown = await page.$$eval("#learnings .learning", ls => ls.map(l => l.id.slice(9) + ":" + l.dataset.state));
+    check(JSON.stringify(shown) === JSON.stringify(["k-00000000000000a1:proposed", "k-00000000000000b2:approved"]),
+          "proposed first, then approved; the rejected one is not shown by default (" + shown.join(", ") + ")");
+    check((await page.textContent("#tabs button[data-tab=learnings] .count")) === "1", "the tab counts the learnings that wait for a person");
+    const prop = await page.textContent("#learning-k-00000000000000a1");
+    check(prop.includes("Without SystemMaxUse") && prop.includes("units systemd-journald.service; playbooks disk-pressure") &&
+          prop.includes("proposed by learner") && prop.includes("evidence e1") && prop.includes("h1 confirmed, plan useful, carried out — alice"),
+          "a learning: its text, what it is about, who proposed it, its sources' evidence and feedback");
+    check((await page.textContent("#learning-k-00000000000000b2")).includes("agents find it until") &&
+          (await page.textContent("#learning-k-00000000000000b2")).includes("in 30 days"), "an approved one: until when agents find it");
+    check(await page.isHidden("#learning-expire-k-00000000000000a1") && await page.isVisible("#learning-expire-k-00000000000000b2"),
+          "expire is offered for an approved learning only");
+    check(await page.isVisible("#learning-approve-k-00000000000000b2") &&
+          (await page.textContent("#learning-approve-k-00000000000000b2")).includes("again"), "an approved one can be approved again, renewed");
+    await page.click("#learning-reject-k-00000000000000a1");
+    await page.waitForFunction(() => document.querySelector("#learning-note-k-00000000000000a1").textContent.includes("Say why"));
+    check((await spawned("agent-admin knowledge reject k-00000000000000a1")).length === 0, "a rejection without a reason is not sent");
+    await page.click("#learning-approve-k-00000000000000a1");
+    await page.waitForFunction(() => document.querySelector("#learning-k-00000000000000a1").dataset.state === "approved");
+    const ap = await spawned("agent-admin knowledge approve k-00000000000000a1");
+    check(ap.length === 1 && ap[0][4] === "require" && ap[0][2].includes("SUDO_USER="),
+          "approve runs agent-admin knowledge approve through the root bridge, as the person");
+    check((await page.textContent("#learning-k-00000000000000a1")).includes("approved by") &&
+          (await page.textContent("#tabs button[data-tab=learnings] .count")) === "", "approved: decided by the person, nothing waits");
+    await page.fill("#learning-reason-k-00000000000000b2", "nginx was replaced");
+    await page.click("#learning-expire-k-00000000000000b2");
+    await page.waitForFunction(() => !document.querySelector("#learning-k-00000000000000b2"));
+    check((await spawned("agent-admin knowledge expire k-00000000000000b2 --reason nginx was replaced")).length === 1,
+          "expire, with the reason given");
+    await page.selectOption("#learnings-filter", "all");
+    const all = await page.$$eval("#learnings .learning", ls => ls.map(l => l.dataset.state));
+    check(JSON.stringify(all) === JSON.stringify(["approved", "expired", "rejected"]), "all: approved, expired, rejected (" + all.join(", ") + ")");
+    check((await page.textContent("#learning-k-00000000000000c3")).includes("Rejected: the cache was not the cause") &&
+          await page.isHidden("#learning-approve-k-00000000000000c3"), "a rejected one: its reason, and no decision left");
+    await page.click("#learning-k-00000000000000a1 a:text-is('patch-pilot e-33b0')");
+    await page.waitForFunction(() => location.hash === "#/activity/patch-pilot/e-33b0cafe");
+    check(true, "a source links to its activity, with its report, on the Activity tab");
+    if (shots) {
+        await page.goto(url + "?learnings#/learnings");
+        await page.waitForSelector("#learning-k-00000000000000a1");
+        await page.screenshot({ path: path.join(shots, "learnings.png"), fullPage: true });
+    }
+    await page.goto(url + "?learnings&nolearnadmin#/learnings");
+    await page.waitForFunction(() => document.querySelector("#learnings").textContent.includes("needs administrative access"));
+    check(await page.$("#learnings .learning") === null, "without administrative access: no learnings, and why");
+    await page.goto(url + "#/learnings");
+    await page.waitForFunction(() => document.querySelector("#learnings").textContent.includes("No learnings"));
+    check(true, "no learnings: says where they come from");
+
     check(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.join("; ") : ""));
     await browser.close();
 })().catch(e => { console.error(e); process.exit(1); });
