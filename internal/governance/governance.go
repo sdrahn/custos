@@ -221,6 +221,8 @@ type invocation struct {
 	// handed is the report handed over with the task (Start.Report), as
 	// text: what the model read before every call of the activity.
 	handed *toolResult
+	// callIDs are the IDs of the model's tool calls so far (uniqueCallIDs).
+	callIDs map[string]bool
 }
 
 // History is how many ended activities are kept in memory; the journal
