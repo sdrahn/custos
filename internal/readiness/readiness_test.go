@@ -396,6 +396,32 @@ func TestParseResults(t *testing.T) {
 		rs[0].Invocation != "e-1" || rs[0].CallID != "c2" || rs[1].Invocation != "" || rs[0].At.IsZero() {
 		t.Errorf("%+v", rs)
 	}
+	// The agent sets the progress token: parts that are no activity and
+	// call ids name no activity (security review before 1.0, R1).
+	for tok, want := range map[string][2]string{
+		"custos:e-1/c2":                    {"e-1", "c2"},
+		"custos:e-0d90/call_9f3A.x:1":      {"e-0d90", "call_9f3A.x:1"},
+		"custos:custos-step-1-e-1/adk-c-1": {"custos-step-1-e-1", "adk-c-1"},
+		"custos:-h/c1":                     {},
+		"custos:--reason=x/c1":             {},
+		"custos:e-1/--help":                {},
+		"custos:e-1/-h":                    {},
+		"custos:e-1":                       {},
+		"custos:/c1":                       {},
+		"custos:e-1/":                      {},
+		"custos:e 1/c1":                    {},
+		"custos:e-1/c1 x":                  {},
+		"custos:e-1/c/1":                   {},
+	} {
+		rs := ParseResults([]byte(msg(map[string]any{"audit": true, "msg": "mcp", "event": "mcp-result", "sub": "agent-pp", "server": "zypp",
+			"name": "patch", "outcome": "ok", "progress_token": tok})), "agent-pp")
+		if len(rs) != 1 || rs[0].Invocation != want[0] || rs[0].CallID != want[1] {
+			t.Errorf("%q: %+v, want %q", tok, rs, want)
+		}
+	}
+	if !ValidActivity("e-33b0cafe") || ValidActivity("-h") || !ValidCall("c1") || ValidCall("-c1") || ValidCall(strings.Repeat("c", 129)) {
+		t.Error("ValidActivity, ValidCall")
+	}
 	if d := ParseDecisions([]byte(gw), "agent-pp"); d["a-1"].Outcome != "tool_error" || !d["a-1"].OK {
 		t.Errorf("%+v", d)
 	}

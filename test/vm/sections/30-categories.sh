@@ -50,6 +50,15 @@ check "the action to review is the gateway's record of it (a decision id)" bash 
 	"agent-admin review t1 patch-errata | jq -e '.categories[\"patch-errata\"].pending[-1].decision_id | length > 0' >/dev/null"
 # shellcheck disable=SC2086 # activity and call
 check "review: ok keeps the category bounded" bash -c "agent-admin review t1 patch-errata $act ok >/dev/null && agent-admin show t1 | jq -e '.agents.t1.categories[\"patch-errata\"].mode == \"bounded\"' >/dev/null"
+# The ids are the agent's: one that looks like an option is no help
+# request that exits 0, and no activity id (security review before 1.0, R1).
+check "review: -h among the arguments is an error, not the help" bash -c \
+	"! agent-admin review t1 patch-errata -h c1 incident --reason 'functional test' >/dev/null 2>&1"
+check "review: an activity id -h after -- is refused" bash -c \
+	"! agent-admin review --reason 'functional test' -- t1 patch-errata -h c1 incident >/dev/null 2>&1 &&
+	 agent-admin review --reason 'functional test' -- t1 patch-errata -h c1 incident 2>&1 | grep -q 'is not an activity id'"
+check "review: neither demoted the category" bash -c "agent-admin show t1 | jq -e '.agents.t1.categories[\"patch-errata\"].mode == \"bounded\"' >/dev/null"
+check "review --help, right after the name, is the help" bash -c "agent-admin review --help | grep -q 'review NAME'"
 # The same review by the gateway's approvers (its review items, R4), where
 # the gateway has them: agents.rego marks the autonomous call for review.
 if gw /v1/reviews | jq -e 'type == "array"' >/dev/null 2>&1; then
