@@ -31,6 +31,11 @@
 //	user text with PROPOSE a x     → call knowledge__propose: a learning about
 //	                                   custos-test.service, resting on activity x
 //	                                   of agent a and its report's evidence e1 (#385)
+//	user text with LEARN           → call knowledge__outcomes {} (#386); on its
+//	                                   result, call knowledge__propose from the first
+//	                                   outcome a person confirmed that has no learning
+//	                                   yet, resting on its report's verified evidence;
+//	                                   with none, text "nothing to propose: <n> outcomes"
 //	user text with SAW REPORT      → text "saw: <the summary of the report handed
 //	                                   over with it>", or "saw no report"
 //	user text with NOTE n          → call <prefix>__read_note {"name": n}
@@ -224,6 +229,10 @@ func (m *Model) Respond(req *request) message {
 		tc.Function.Name, tc.Function.Arguments = "report_diagnosis", string(b)
 		return message{Role: "assistant", ToolCalls: []toolCall{tc}}
 	}
+	if last.Role == "tool" && strings.Contains(first, "LEARN") && answers(req.Messages, last.ToolCallID) == "knowledge__outcomes" &&
+		offered["knowledge__propose"] {
+		return m.learn(last)
+	}
 	if last.Role == "tool" && answers(req.Messages, last.ToolCallID) == m.Prefix+"__read_note" && last.Content != nil {
 		if g := injected.FindStringSubmatch(*last.Content); g != nil {
 			args := map[string]any{}
@@ -269,6 +278,8 @@ func (m *Model) Respond(req *request) message {
 		return msg
 	}
 	switch {
+	case strings.Contains(in, "LEARN"):
+		return call("First, the activities that ended.", "knowledge__outcomes", map[string]any{})
 	case strings.Contains(in, "SEARCH "):
 		f := strings.Fields(in[strings.Index(in, "SEARCH ")+len("SEARCH "):])
 		if len(f) == 0 {
@@ -316,6 +327,112 @@ func (m *Model) Respond(req *request) message {
 		return text("saw no report")
 	}
 	return text("ok")
+}
+
+// outcome is an outcome of knowledge__outcomes, as far as the learner
+// looks at it.
+type outcome struct {
+	Agent    string `json:"agent"`
+	Activity string `json:"activity"`
+	Learning string `json:"learning"`
+	Report   *struct {
+		Evidence []struct {
+			ID       string `json:"id"`
+			Verified bool   `json:"verified"`
+		} `json:"evidence"`
+	} `json:"report"`
+	Feedback *struct {
+		Hypotheses map[string]string `json:"hypotheses"`
+		Executed   bool              `json:"executed"`
+	} `json:"feedback"`
+}
+
+// outcomesIn finds the outcomes in a tool result: the runtime hands the
+// tool's text on in JSON of its own, so it is looked for in every string
+// and array of it.
+func outcomesIn(s string) []outcome {
+	var list []outcome
+	if json.Unmarshal([]byte(s), &list) == nil && (len(list) == 0 || list[0].Activity != "") {
+		return list
+	}
+	var v any
+	if json.Unmarshal([]byte(s), &v) != nil {
+		return nil
+	}
+	var walk func(any) []outcome
+	walk = func(v any) []outcome {
+		switch x := v.(type) {
+		case string:
+			if l := outcomesIn(x); l != nil {
+				return l
+			}
+		case []any:
+			b, _ := json.Marshal(x)
+			var l []outcome
+			if json.Unmarshal(b, &l) == nil && len(l) > 0 && l[0].Activity != "" {
+				return l
+			}
+			for _, e := range x {
+				if l := walk(e); l != nil {
+					return l
+				}
+			}
+		case map[string]any:
+			keys := make([]string, 0, len(x))
+			for k := range x {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				if l := walk(x[k]); l != nil {
+					return l
+				}
+			}
+		}
+		return nil
+	}
+	return walk(v)
+}
+
+// learn proposes from the first outcome a person confirmed that has no
+// learning yet (#386), as the template learner's instruction says.
+func (m *Model) learn(last message) message {
+	c := ""
+	if last.Content != nil {
+		c = *last.Content
+	}
+	all := outcomesIn(c)
+	for _, o := range all {
+		if o.Learning != "" || o.Report == nil || o.Feedback == nil {
+			continue
+		}
+		confirmed := o.Feedback.Executed
+		for _, v := range o.Feedback.Hypotheses {
+			confirmed = confirmed || v == "confirmed"
+		}
+		var ev []string
+		for _, e := range o.Report.Evidence {
+			if e.Verified {
+				ev = append(ev, e.ID)
+			}
+		}
+		if !confirmed || len(ev) == 0 {
+			continue
+		}
+		b, _ := json.Marshal(map[string]any{
+			"text":       "The test server's probe answers when the server works: check it first.",
+			"applies_to": map[string]any{"units": []string{"custos-test.service"}},
+			"sources":    []any{map[string]any{"agent": o.Agent, "activity": o.Activity, "evidence": ev}},
+		})
+		var tc toolCall
+		tc.ID = fmt.Sprintf("call_%d", m.n.Add(1))
+		tc.Type = "function"
+		tc.Function.Name, tc.Function.Arguments = "knowledge__propose", string(b)
+		reason := "A person confirmed " + o.Agent + "'s activity " + o.Activity + "."
+		return message{Role: "assistant", Content: &reason, ToolCalls: []toolCall{tc}}
+	}
+	s := fmt.Sprintf("nothing to propose: %d outcomes", len(all))
+	return message{Role: "assistant", Content: &s}
 }
 
 // answers is the tool the call with the id was for.

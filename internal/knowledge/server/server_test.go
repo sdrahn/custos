@@ -123,6 +123,40 @@ func TestProposeSearch(t *testing.T) {
 	}
 }
 
+// An outcome backs one learning: a scheduled learner sees it again on
+// each run within outcomes' window, and the person is asked once. Its
+// learning's state does not matter: a rejected one is not asked again.
+func TestProposeOnce(t *testing.T) {
+	s, _ := newServer(t)
+	e, err := s.Propose(proposal("Without SystemMaxUse the journal can fill /var."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := s.Outcomes(OutcomesArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range o {
+		if want := map[string]string{"e-1": e.ID}[x.Activity]; x.Learning != want {
+			t.Errorf("outcome %s: learning %q, want %q", x.Activity, x.Learning, want)
+		}
+	}
+	for _, st := range []string{knowledge.Proposed, knowledge.Rejected, knowledge.Approved} {
+		e.State = st
+		if err := s.Store.Put(e); err != nil {
+			t.Fatal(err)
+		}
+		_, err := s.Propose(proposal("Limit the journal before cleaning elsewhere.",
+			SourceArg{Agent: "web-triage", Activity: "e-4", Evidence: []string{"e1"}}, SourceArg{Agent: "web-triage", Activity: "e-1", Evidence: []string{"e1"}}))
+		if err == nil || !strings.Contains(err.Error(), "already the source of the learning "+e.ID) {
+			t.Errorf("%s: %v", st, err)
+		}
+	}
+	if l, _ := s.Store.List(); len(l) != 1 {
+		t.Errorf("%d learnings stored", len(l))
+	}
+}
+
 func TestProposeRefused(t *testing.T) {
 	s, _ := newServer(t)
 	for what, a := range map[string]ProposeArgs{

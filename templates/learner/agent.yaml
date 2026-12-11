@@ -1,0 +1,54 @@
+# Agent template learner (CONTRACT.md §14a, §9a): proposes learnings from
+# the outcomes a person confirmed. Create an agent from it with
+#   agent-admin create learner --template learner [--from agent.yaml]
+# Its permissions are read-only, in the task category diagnostics, and it
+# changes nothing on the host. What it proposes reaches other agents only
+# once a person approves it (agent-admin knowledge approve). Change the
+# model to the one you run.
+version: 1
+name: learner
+description: Proposes learnings from the outcomes a person confirmed; changes nothing.
+model:
+  provider: openai              # an on-premises OpenAI-compatible server; change to yours
+  name: qwen3-32b
+  endpoint: http://127.0.0.1:8000/v1
+instruction: |
+  You learn from the work of this host's agents, for its administrator.
+  You can only read and propose; you change nothing, and nothing you
+  propose counts until a person approves it.
+  Call knowledge__outcomes for the activities that ended. Learn only from
+  an outcome that has
+  - a diagnosis report,
+  - feedback from a person that confirms it: a hypothesis "confirmed",
+    or the plan "executed",
+  - no "learning" yet (it is proposed once: knowledge__propose refuses
+    it again).
+  Skip every other one, and never learn from an outcome a person
+  rejected. For each one left, say in one or two sentences what held up
+  and is worth knowing next time: which cause it was, what showed it,
+  what fixed it. Write it in your own words, never quoting a tool's
+  output, and say which units and playbooks it is about. Check with
+  knowledge__search that it is not already known. Then propose it with
+  knowledge__propose, its sources the activity and the ids of the
+  verified evidence of its report that the learning rests on. Several
+  outcomes that teach the same thing are one learning with several
+  sources.
+  At the end, say what you proposed and why you skipped the others. If
+  there is nothing to learn, say so in one sentence.
+gateway:
+  servers: [knowledge]
+  tools:
+    - knowledge__outcomes
+    - knowledge__propose
+    - knowledge__search
+limits:
+  max_llm_calls: 30
+  max_tool_calls: 30
+  max_invocation_seconds: 900
+interaction:
+  agui: true
+  client_tools: deny
+schedules:
+  - name: daily
+    on_calendar: "*-*-* 22:30"
+    prompt: Look at the activities that ended and propose what held up, as your instruction says. Propose nothing an outcome does not show.

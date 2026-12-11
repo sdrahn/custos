@@ -1,0 +1,13 @@
+title: Learner
+description: Once a day reads the activities that ended, with their reports and your feedback on them, and proposes what held up as learnings for other agents. Changes nothing; a learning counts only once you approve it (agent-admin knowledge).
+system: any
+mode: advisory
+needs:
+  - Custos's server knowledge (custos-knowledge) with /usr/share/custos/gateway/servers.d/knowledge.yaml in /etc/mcp-gateway/servers.d/
+  - your feedback on the reports it learns from (agent-admin feedback, or Cockpit), each confirming a hypothesis or saying the plan was carried out
+backends: [systemd, openshell]
+needs_openshell:
+  - OpenShell set up for agents (agent-admin openshell-setup), with the container or the systemd compute driver
+  - mcp-gateway's HTTPS listener, its issuer trusted for agents (agent-admin issuers)
+  - the agent's OAuth client at that issuer (agent-admin idp-client NAME), or a static token
+  - an agent name of at most 13 characters (its sandbox is agent-NAME)
