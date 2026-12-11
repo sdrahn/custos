@@ -1,7 +1,6 @@
 package promotion
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +10,7 @@ import (
 	"github.com/sdrahn/custos/internal/admin"
 	"github.com/sdrahn/custos/internal/host"
 	"github.com/sdrahn/custos/internal/journal"
+	"github.com/sdrahn/custos/internal/readiness"
 )
 
 // activityRE is an activity id's form (ADK invocation ids, e-<uuid>): it
@@ -66,7 +66,8 @@ func RecordFeedback(a *admin.Admin, name, activity, by string, f Feedback) error
 }
 
 // reportHypotheses are the hypothesis ids of the activity's last
-// diagnosis.report in the journal.
+// diagnosis.report in the journal: the agent's own, by journald's trusted
+// fields (readiness.ByAgent), not one any local user wrote in its name.
 func reportHypotheses(a *admin.Admin, name, activity string) (map[string]bool, error) {
 	read := a.JournalJSON
 	if read == nil {
@@ -77,12 +78,11 @@ func reportHypotheses(a *admin.Admin, name, activity string) (map[string]bool, e
 		return nil, fmt.Errorf("reading agent %s's journal: %w", name, err)
 	}
 	var ids map[string]bool
-	for _, line := range bytes.Split(out, []byte("\n")) {
-		var rec map[string]any
-		if json.Unmarshal(line, &rec) != nil {
+	for _, rec := range readiness.ParseRecords(out) {
+		if !readiness.ByAgent(rec, name) {
 			continue
 		}
-		s, _ := rec["AGENT_REPORT"].(string)
+		s := rec["AGENT_REPORT"]
 		var r struct {
 			Hypotheses []struct {
 				ID string `json:"id"`

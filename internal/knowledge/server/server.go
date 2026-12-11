@@ -7,7 +7,8 @@
 // permissions on the server knowledge); the gateway tells the server
 // whom it serves (MCP_GATEWAY_PRINCIPAL) and records every call. The
 // server reads the journal as its own account (systemd-journal) and
-// believes a person's feedback only from root's records.
+// believes a person's feedback only from root's records, an agent's
+// ends and reports only from its own unit's (journald's trusted fields).
 package server
 
 import (
@@ -177,7 +178,11 @@ func (s *Server) learnings() (map[string]string, error) {
 
 // Outcomes is the activities that ended since a time, latest first, with
 // their last report, the last feedback root recorded on it and the
-// learning that already rests on it.
+// learning that already rests on it. An end and a report count only as
+// the agent's own by journald's trusted fields (readiness.ByAgent): a
+// local user or another agent could write any other field, and a later
+// report replaces an earlier one, many ends push the agent's out of
+// MaxOutcomes.
 func (s *Server) Outcomes(a OutcomesArgs) ([]Outcome, error) {
 	since := s.now().Add(-OutcomesSince)
 	if a.Since != "" {
@@ -203,7 +208,7 @@ func (s *Server) Outcomes(a OutcomesArgs) ([]Outcome, error) {
 		}
 		switch r["AGENT_EVENT"] {
 		case journal.InvocationEnd:
-			if r["SYSLOG_IDENTIFIER"] != "agent-"+r["AGENT_NAME"] {
+			if !readiness.ByAgent(r, r["AGENT_NAME"]) {
 				continue
 			}
 			if _, ok := ends[k]; !ok {
@@ -211,7 +216,7 @@ func (s *Server) Outcomes(a OutcomesArgs) ([]Outcome, error) {
 			}
 			ends[k] = &Outcome{Agent: r["AGENT_NAME"], Activity: r["AGENT_INVOCATION"], Ended: readiness.At(r), Outcome: r["AGENT_OUTCOME"]}
 		case journal.DiagnosisReport:
-			if r["SYSLOG_IDENTIFIER"] == "agent-"+r["AGENT_NAME"] {
+			if readiness.ByAgent(r, r["AGENT_NAME"]) {
 				reports[k] = r
 			}
 		case journal.DiagnosisFeedback:
@@ -322,7 +327,8 @@ func (s *Server) Propose(a ProposeArgs) (knowledge.Entry, error) {
 }
 
 // source checks a source against the journal and fills in its feedback;
-// it gives the quotes of the activity's report.
+// it gives the quotes of the activity's report. The end and the report
+// are the agent's own by journald's trusted fields (readiness.ByAgent).
 func (s *Server) source(src *knowledge.Source) ([]string, error) {
 	recs, err := s.journal("AGENT_NAME="+src.Agent, "AGENT_INVOCATION="+src.Activity,
 		"AGENT_EVENT="+journal.InvocationEnd, "AGENT_EVENT="+journal.DiagnosisReport, "AGENT_EVENT="+journal.DiagnosisFeedback)
@@ -332,16 +338,15 @@ func (s *Server) source(src *knowledge.Source) ([]string, error) {
 	var ended bool
 	var report string
 	var fb *knowledge.Feedback
-	own := "agent-" + src.Agent
 	for _, r := range recs {
 		if r["AGENT_NAME"] != src.Agent || r["AGENT_INVOCATION"] != src.Activity {
 			continue
 		}
 		switch r["AGENT_EVENT"] {
 		case journal.InvocationEnd:
-			ended = ended || r["SYSLOG_IDENTIFIER"] == own
+			ended = ended || readiness.ByAgent(r, src.Agent)
 		case journal.DiagnosisReport:
-			if r["SYSLOG_IDENTIFIER"] == own {
+			if readiness.ByAgent(r, src.Agent) {
 				report = r["AGENT_REPORT"]
 			}
 		case journal.DiagnosisFeedback:

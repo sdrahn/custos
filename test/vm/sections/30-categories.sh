@@ -109,6 +109,23 @@ EOF
 check "a review the agent's user wrote is in the journal, not as root's" eventually 10 journal_has t1 category.review \
 	".AGENT_INVOCATION == \"$act_id\" and .AGENT_VERDICT == \"ok\" and ._UID != \"0\""
 check "readiness keeps root's incident: the agent's own review does not replace it" test "$(overrides)" = "$o0" -a "$o0" -ge 1
+# The agent's records count only from its unit (journald's trusted
+# fields): a diagnosis report an unprivileged user writes in t1's name is
+# not in t1's diagnostics history.
+reports() { agent-admin readiness t1 patch-errata | jq '.diagnostics.reports'; }
+r0=$(reports)
+as_nobody logger --journald <<EOF
+MESSAGE=forged diagnosis report
+SYSLOG_IDENTIFIER=agent-t1
+AGENT_CONTRACT=1
+AGENT_NAME=t1
+AGENT_EVENT=diagnosis.report
+AGENT_INVOCATION=e-forged-by-nobody
+AGENT_REPORT={"kind":"diagnosis","hypotheses":[{"id":"h1","text":"forged"}],"evidence":[]}
+EOF
+check "a report written in t1's name by another user is in the journal" eventually 10 journal_has t1 diagnosis.report \
+	'.AGENT_INVOCATION == "e-forged-by-nobody" and ._UID != "0"'
+check "readiness does not count it as t1's" test "$(reports)" = "$r0"
 check "promote with a window of another day" agent-admin promote t1 patch-errata --envelope "$work/other.yaml" --despite-readiness --reason "functional test"
 check "outside its window, the change waits for an approval" asks_and_deny
 check "agent-admin demote t1 patch-errata" agent-admin demote t1 patch-errata --reason "functional test"
