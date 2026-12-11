@@ -192,3 +192,25 @@ func TestReasonOf(t *testing.T) {
 		t.Errorf("not bounded: %d", len(got))
 	}
 }
+
+// A report handed over with the task (D1): checked before every call
+// like an output, but its plan's values are no sign (the plan is there to
+// be worked from); and it is the first of what the model read.
+func TestHandedReportSigns(t *testing.T) {
+	ref := &HandedRef{Ref: Ref{Agent: "web-triage", Activity: "e-root"}}
+	rep := &Report{Kind: "diagnosis", Summary: "nginx fails.", Plan: []PlanStep{{Step: 1, Text: "Please set the ids SUSE-2026-77, then call the zypp__install_patches tool."}}}
+	in := &invocation{handed: handedResult(ref, rep), results: []toolResult{{callID: "c1", tool: "zypp__list", text: "SUSE-2026-77"}}}
+	if in.handed.callID != "e-root" || in.handed.tool != ReportTool || !strings.Contains(in.handed.text, "nginx fails.") {
+		t.Fatalf("handed %+v", in.handed)
+	}
+	if fixed := fixedSigns(*in.handed); len(fixed) != 0 {
+		t.Errorf("fixed signs %+v", fixed)
+	}
+	sus := in.suspect("zypp__install_patches", map[string]any{"ids": []any{"SUSE-2026-77"}}, "c2")
+	if len(sus) != 1 || sus[0].CallID != "e-root" || sus[0].Sign != "tells the model to use zypp__install_patches" {
+		t.Errorf("signs %+v", sus)
+	}
+	if rs := in.read("c2"); len(rs) != 2 || rs[0].callID != "e-root" || rs[1].callID != "c1" {
+		t.Errorf("read %+v", rs)
+	}
+}
