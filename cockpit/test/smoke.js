@@ -941,6 +941,18 @@ const cockpit_path = u => (new URL(u).hash.replace(/^#\/?/, "").split("/")[0]);
                         .replace("Keeps the host patched.", "Keeps the host patched, gently."));
     await page.waitForTimeout(5500); // a refresh keeps what is being edited
     check((await page.inputValue("#config-patch-pilot .config-yaml")).includes("gently"), "a refresh keeps the edit");
+    // Another agent selected while the editor is open shows that agent
+    // (#410), and the first one's edit is kept for when it is back.
+    await page.evaluate(() => cockpit.location.go(["agents", "triage"]));
+    await page.waitForSelector("#config-triage button:has-text('Edit configuration')");
+    check(!(await page.$("#config-patch-pilot")), "selecting another agent shows it, not the one being edited");
+    await page.click("#config-triage button:has-text('Edit configuration')");
+    await page.waitForSelector("#config-triage .config-yaml");
+    check((await page.inputValue("#config-triage .config-yaml")).includes("name: triage"), "its editor has its own configuration");
+    await page.evaluate(() => cockpit.location.go(["agents", "patch-pilot"]));
+    await page.waitForSelector("#config-patch-pilot .config-yaml");
+    check(!(await page.$("#config-triage")) && (await page.inputValue("#config-patch-pilot .config-yaml")).includes("gently"),
+          "back at the first agent, its edit is still there");
     await page.click("#config-patch-pilot button:has-text('Check')");
     await page.waitForFunction(() => document.querySelector("#config-patch-pilot").textContent.includes("valid"));
     await page.click("#config-patch-pilot button:has-text('Save and apply')");

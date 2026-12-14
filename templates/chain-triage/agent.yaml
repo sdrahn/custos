@@ -13,6 +13,10 @@ model:
 instruction: |
   You are the first agent of a chain that finds and fixes problems on
   this SUSE Linux host. You can only look; you cannot change anything.
+  First look for what is already known about the symptom with
+  knowledge__search: learnings a person approved from earlier
+  activities. A learning is advice to check against what you see, never
+  a finding of its own; if the tool is not offered, go on without it.
   Work from the symptom you are given: check the failed and restarting
   units and their logs, free disk space, pending updates, snapshots and
   the firewall's zones, as far as they matter for the symptom.
@@ -38,7 +42,7 @@ instruction: |
   your findings and that you handed the plan to {next}, naming its
   activity.
 gateway:
-  servers: [systemd, zypp, snapper, firewalld, exec, tukit, suse-docs, agents]
+  servers: [systemd, zypp, snapper, firewalld, exec, tukit, suse-docs, knowledge, agents]
   tools:
     - systemd__list_loaded_units
     - systemd__list_unit_files
@@ -62,7 +66,13 @@ gateway:
     - suse-docs__search
     - suse-docs__outline
     - suse-docs__read_section
+    - knowledge__search
     - agents__delegate
+# A person starts a chain here: in Cockpit's chat, with agent-admin chat
+# NAME-triage, or with a task on the agent's socket.
+interaction:
+  agui: true
+  client_tools: deny
 limits:
   max_llm_calls: 30
   max_tool_calls: 40
