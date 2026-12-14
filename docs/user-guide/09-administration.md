@@ -214,7 +214,8 @@ each has only the rights its step needs:
 
 1. `NAME-triage` (advisory) looks into the problem and files a
    diagnosis report with a numbered plan. It changes nothing, and hands
-   the report over.
+   the report over. It first looks for the learnings you approved
+   ([below](#learnings)), where the gateway has the server `knowledge`.
 2. `NAME-plan` (supervised) takes a snapper snapshot of the root file
    system before anything changes, and hands triage's report over with
    the snapshot's number. On a transactional system it notes the
@@ -237,8 +238,11 @@ agent-admin chain create web --no-planner             # web-triage hands over to
 The chain's agents come from the templates `chain-triage`,
 `chain-planner` and `chain-fixer`, which are not offered for a single
 agent. Each is an ordinary agent: give it a model, start it with a task
-(`agent-admin chat web-triage`), approve its calls, compare it and apply
-its template as any other. The name it hands over to is kept in
+(`agent-admin chat web-triage`, Cockpit's chat, or a task on its socket
+as in [chapter 4](04-first-agent.md#step-5)), approve its calls, compare it and
+apply its template as any other. A chain created with 1.0.0-rc1 gets the
+triage's chat and its search for learnings with `agent-admin
+apply-template web-triage`. The name it hands over to is kept in
 `/etc/custos/agents/<name>/chain`.
 
 The planner's snapshots are in the task category `snapshots`. `chain
@@ -644,7 +648,8 @@ agents use them:
 cp /usr/share/custos/gateway/servers.d/knowledge.yaml /etc/mcp-gateway/servers.d/
 ```
 
-and give the agents the permissions, as for any server:
+and give the agents the permissions, as for any server (a chain's
+triage has `search` already):
 
 ```yaml
 - {server: knowledge, tool: search, read_only: true}     # find approved learnings

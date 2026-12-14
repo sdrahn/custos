@@ -145,6 +145,11 @@ check "the gateway lets ct-triage delegate to ct-plan" eventually 20 bash -c \
 check "but not to ct-fix" bash -c "$(declare -f opa_args); [ \"\$(opa_args ct-triage delegate agents '{\"agent\": \"ct-fix\"}')\" != allow ]"
 check "the gateway lets ct-plan take a root snapshot without approval" bash -c \
 	"$(declare -f opa_args); [ \"\$(opa_args ct-plan create_snapshot snapper '{\"config\": \"root\", \"type\": \"single\"}')\" = allow ]"
+check "ct-triage serves chat (#408)" bash -c \
+	"grep -A2 '^interaction:' /etc/custos/agents/ct-triage/agent.yaml | grep -qx '  agui: true'"
+check "the gateway lets ct-triage search the learnings, and only search" bash -c \
+	"$(declare -f opa_args); [ \"\$(opa_args ct-triage search knowledge '{\"query\": \"nginx\"}')\" = allow ] &&
+	 [ \"\$(opa_args ct-triage propose knowledge '{}')\" != allow ]"
 check "ct-fix may delegate to no one" bash -c "$(declare -f opa_args); [ \"\$(opa_args ct-fix delegate agents '{\"agent\": \"ct-triage\"}')\" != allow ]"
 check "agent-admin compare: each is the same as its template" bash -c \
 	"agent-admin compare ct-triage ct-plan ct-fix | jq -e 'all(.[]; .recorded and .configuration.same and .permissions.same)' >/dev/null"

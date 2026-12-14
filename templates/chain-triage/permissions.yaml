@@ -29,5 +29,8 @@
 - {server: suse-docs, tool: search, read_only: true}
 - {server: suse-docs, tool: outline, read_only: true}
 - {server: suse-docs, tool: read_section, read_only: true}
+# The learnings a person approved (Custos's server knowledge, CONTRACT.md
+# §9a): finding them only. Without the server, this is never asked.
+- {server: knowledge, tool: search, read_only: true}
 # The hand-over, to the next agent of the chain only:
 - {server: agents, tool: delegate, read_only: true, args: {agent: '^{next}$'}}

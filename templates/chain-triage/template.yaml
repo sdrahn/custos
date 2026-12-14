@@ -9,3 +9,4 @@ needs:
   - on a transactional system, mcp-server-tukit
   - delegation between agents (mcp-gateway's server agents, agent-admin delegation-setup)
   - for checking against the product documentation (optional), mcp-docs at the gateway as the server suse-docs, with documentation such as suse-docs-mcp-sles-16.0 and custos-docs
+  - for the learnings a person approved (optional), Custos's server knowledge at the gateway (/usr/share/custos/gateway/servers.d/knowledge.yaml)
