@@ -199,7 +199,10 @@ async function renderAgentDetail(opts = {}) {
     const timers = await timersOf(a);
     const key = viewKey(a, data, timers);
     if (opts.background) {
-        if (editingAgentView(box, a.name)) return;
+        // What is being edited is in the view only while it shows this
+        // agent: another agent selected is drawn at once, and the first
+        // one's editors are kept for when it is selected again.
+        if (drawn.name === a.name && editingAgentView(box, a.name)) return;
         if (!opts.changed && drawn.name === a.name && drawn.key === key && Date.now() - drawn.at < REDRAW_MS) return;
     }
     Object.assign(drawn, { name: a.name, key, at: Date.now() });
