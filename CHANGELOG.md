@@ -11,6 +11,35 @@ added by the pull request that makes the change. `tools/changelog show`
 prints them as the next release's section; a release writes them here.
 The sections below are released and stay as they are.
 
+## v1.0.0-rc2 — 2026-12-14
+
+The second release candidate of Custos 1.0, with two fixes found while
+testing 1.0.0-rc1: a chain's triage now takes a task in chat and looks
+for the learnings you approved, and Cockpit's Agents tab shows the agent
+you select while another one's configuration is open.
+
+Upgrading from 1.0.0-rc1 needs no change to configuration or gateway
+data. To give a chain created with 1.0.0-rc1 the triage's chat and its
+search for learnings, run `agent-admin apply-template NAME-triage`; it
+also gives the triage the template's instruction again. Upgrading from
+0.9.x is as for 1.0.0-rc1, below.
+
+### Fixed
+
+- A chain's triage (`NAME-triage`) serves chat, in Cockpit and with
+  `agent-admin chat`, and first looks for the learnings you approved
+  (`knowledge__search`, read-only) where the gateway has the server
+  `knowledge`. Before, it had no chat, so a chain could be started only
+  with a task on the agent's socket, and its agents never used
+  learnings. A chain created with 1.0.0-rc1 gets both with `agent-admin
+  apply-template NAME-triage`, which also gives it the template's
+  instruction again.
+- Cockpit's Agents tab shows the agent you select even while another
+  agent's configuration, permissions or another form is open in it.
+  Before, the view stayed on the first agent, with its editor, until
+  the page was reloaded. The first agent's unsaved edit is still there
+  when you select it again.
+
 ## v1.0.0-rc1 — 2026-12-11
 
 The first release candidate of Custos 1.0. Agents work in chains and
