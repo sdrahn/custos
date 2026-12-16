@@ -174,6 +174,33 @@ check "agent-admin chain create ct --no-planner --supervised-snapshots is refuse
 check "agent-admin chain create ct --no-planner: ct-triage hands over to ct-fix" bash -c \
 	"agent-admin chain create ct --no-planner && grep -qx 'next: ct-fix' /etc/custos/agents/ct-triage/chain && ! test -e /etc/custos/agents/ct-plan"
 for n in ct-triage ct-plan ct-fix; do agent-admin delete "$n" >/dev/null 2>&1; done
+# A chain started when a unit fails (#415): chain create --on-failure and
+# chain events write ct-triage's event unit-failure, whose drop-ins name
+# its event unit; the units are checked before anything is created.
+for u in ct-fail-a ct-fail-b; do
+	printf '%s\n' '[Unit]' 'Description=Custos functional test: a unit a chain watches' \
+		'[Service]' 'Type=oneshot' 'ExecStart=/bin/false' >/etc/systemd/system/$u.service
+done
+systemctl daemon-reload
+check "chain create --on-failure refuses a template instance, and creates nothing" bash -c \
+	"! agent-admin chain create ct --no-planner --on-failure getty@tty1.service 2>/dev/null && ! test -e /etc/custos/agents/ct-triage"
+check "agent-admin chain create ct --on-failure ct-fail-a.service" agent-admin chain create ct --no-planner --on-failure ct-fail-a.service
+check "ct-fail-a.service's failure starts ct-triage's event" bash -c \
+	"systemctl show -p OnFailure --value ct-fail-a.service | grep -qw 'agent-event@ct-triage_unit-failure_ct-fail-a.service.service'"
+check "agent-admin chains shows the unit" bash -c \
+	"agent-admin chains | jq -e '.ct.on_failure == [\"ct-fail-a.service\"]' >/dev/null"
+check "agent-admin chain events ct ct-fail-b.service" agent-admin chain events ct ct-fail-b.service
+check "now ct-fail-b.service starts it, and ct-fail-a.service no longer" bash -c \
+	"systemctl show -p OnFailure --value ct-fail-b.service | grep -qw 'agent-event@ct-triage_unit-failure_ct-fail-b.service.service' &&
+	 ! systemctl show -p OnFailure --value ct-fail-a.service | grep -q agent-event@"
+check "apply-template keeps ct-triage's event" bash -c \
+	"agent-admin apply-template ct-triage --configuration && agent-admin chains | jq -e '.ct.on_failure == [\"ct-fail-b.service\"]' >/dev/null"
+check "agent-admin chain events ct off removes the event and its drop-in" bash -c \
+	"agent-admin chain events ct off && agent-admin chains | jq -e '.ct.on_failure == []' >/dev/null &&
+	 ! test -e /etc/systemd/system/ct-fail-b.service.d/50-custos-event-ct-triage_unit-failure.conf"
+for n in ct-triage ct-plan ct-fix; do agent-admin delete "$n" >/dev/null 2>&1; done
+rm -f /etc/systemd/system/ct-fail-a.service /etc/systemd/system/ct-fail-b.service
+systemctl daemon-reload
 if [ -n "$added_agents" ]; then
 	rm -f /etc/mcp-gateway/servers.d/agents.yaml
 	systemctl reload mcp-gateway.service

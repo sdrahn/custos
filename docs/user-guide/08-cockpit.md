@@ -248,7 +248,8 @@ is in **Activity**. An agent shows chat only with
 
 The chains on the host ([chapter 9](09-administration.md#chains)), from
 `agent-admin chains`: each chain's agents in the order the work is
-handed over, whether the planner is in it, and its last five runs, the
+handed over, whether the planner is in it, the units whose failure
+starts it (`agent-admin chain events`), and its last five runs, the
 activities its triage agent started, each with the activities handed
 over in it and their state. A run or a step opens on the Activity tab.
 **Leave the planner out** and **Put the planner in** run `agent-admin

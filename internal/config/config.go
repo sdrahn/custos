@@ -306,6 +306,33 @@ func ownUnit(u string) bool {
 	return strings.HasPrefix(u, "agent@") || strings.HasPrefix(u, "agent-") || strings.HasPrefix(u, "custos-")
 }
 
+// CheckEventUnits checks the units an event watches (on_unit_failure)
+// as a configuration's check does: 1 to 32 full unit names, none twice,
+// no template instance and none of Custos's own units.
+func CheckEventUnits(units []string) error {
+	return errors.Join(eventUnitErrors(units)...)
+}
+
+func eventUnitErrors(units []string) []error {
+	var errs []error
+	if len(units) == 0 || len(units) > 32 {
+		errs = append(errs, errors.New("want 1 to 32 systemd units"))
+	}
+	seen := map[string]bool{}
+	for _, u := range units {
+		switch {
+		case seen[u]:
+			errs = append(errs, fmt.Errorf("%q twice", u))
+		case ownUnit(u):
+			errs = append(errs, fmt.Errorf("%q is one of Custos's own units", u))
+		case !eventUnitRE.MatchString(u):
+			errs = append(errs, fmt.Errorf("%q: want a unit name such as nginx.service (no template instance with @)", u))
+		}
+		seen[u] = true
+	}
+	return errs
+}
+
 type Sessions struct {
 	RetentionDays int `yaml:"retention_days"`
 }
@@ -553,20 +580,8 @@ func (c *Config) Check() error {
 			bad("events[%d].name: %q: want a unique lower-case name", i, e.Name)
 		}
 		seenEvent[e.Name] = true
-		if len(e.OnUnitFailure) == 0 || len(e.OnUnitFailure) > 32 {
-			bad("events[%d].on_unit_failure: want 1 to 32 systemd units", i)
-		}
-		seenUnit := map[string]bool{}
-		for _, u := range e.OnUnitFailure {
-			switch {
-			case seenUnit[u]:
-				bad("events[%d].on_unit_failure: %q twice", i, u)
-			case ownUnit(u):
-				bad("events[%d].on_unit_failure: %q is one of Custos's own units", i, u)
-			case !eventUnitRE.MatchString(u):
-				bad("events[%d].on_unit_failure: %q: want a unit name such as nginx.service (no template instance with @)", i, u)
-			}
-			seenUnit[u] = true
+		for _, err := range eventUnitErrors(e.OnUnitFailure) {
+			bad("events[%d].on_unit_failure: %v", i, err)
 		}
 		if strings.TrimSpace(e.Prompt) == "" && e.Playbook == "" {
 			bad("events[%d].prompt: missing (or name a playbook)", i)

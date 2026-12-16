@@ -273,6 +273,28 @@ as at `chain create` (`--supervised-snapshots` keeps them needing an
 approval). Cockpit's Chains tab has the same switch
 ([chapter 8](08-cockpit.md#chains)).
 
+A chain starts when you give its triage a task, and, if you say so,
+when a unit fails. Name the units at `chain create`, or set them later:
+
+```bash
+agent-admin chain create web --on-failure nginx.service,php-fpm.service
+agent-admin chain events web nginx.service php-fpm.service postgresql.service
+agent-admin chain events web off      # no unit's failure starts it
+```
+
+This is web-triage's event `unit-failure` ([chapter
+5](05-configuration.md#events)): when one of the units fails, systemd starts
+web-triage with the prompt "The unit … failed. Find out why." and its
+own account of the failure. It is damped per unit: no second run for a
+unit while one runs, or within 10 minutes of the last
+(`min_interval_seconds` in the event, which `chain events` keeps, as it
+keeps the prompt). Name full unit names (`nginx.service`), up to 32; a
+template instance (`getty@tty1.service`) and Custos's own units are
+refused, and `chain create` then creates nothing. `agent-admin chains`
+lists the units of each chain. A schedule is not offered: it would hand
+the same failure over again while its fix waits for an approval, and
+spend model calls when nothing failed.
+
 To remove a chain, delete its agents (`agent-admin delete web-triage`,
 and so on).
 

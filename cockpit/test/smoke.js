@@ -1319,6 +1319,11 @@ const cockpit_path = u => (new URL(u).hash.replace(/^#\/?/, "").split("/")[0]);
     check((await page.textContent("#chain-flow-web")).replace(/\s+/g, " ") === "web-triage triage→web-plan planner→web-fix fixer",
           "a chain's flow: triage, planner, fixer");
     check((await page.textContent("#chain-web")).includes("planner on"), "the planner is in the chain");
+    check((await page.textContent("#chain-started-web")).replace(/\s+/g, " ") === "Started when nginx.service or php-fpm.service fails, and from chat or a task.",
+          "a chain's units: their failure starts it (#415)");
+    check((await page.textContent("#chain-started-db")).includes("no unit's failure starts it") &&
+          (await page.textContent("#chain-started-db")).includes("agent-admin chain events db UNIT"),
+          "a chain no unit starts says how to add one (#415)");
     const runs = await page.$$eval("#chain-web .chain-run", rs => rs.map(r => r.dataset.id));
     check(JSON.stringify(runs) === JSON.stringify(["e-c0a1", "e-c0a0"]), "the chain's runs are its triage agent's own, newest first");
     const run = await page.textContent("#chain-web .chain-run[data-id=e-c0a1]");

@@ -33,7 +33,17 @@ type Options struct {
 	// SupervisedSnapshots leaves the planner's snapshots supervised:
 	// each needs a person's approval.
 	SupervisedSnapshots bool
+	// OnFailure are the units whose failure starts the chain's triage
+	// (its event FailureEvent, CONTRACT.md §15); none: no event.
+	OnFailure []string
 }
+
+// FailureEvent is the triage's event that agent-admin chain create
+// --on-failure and chain events write.
+const FailureEvent = "unit-failure"
+
+// FailurePrompt is the prompt of a FailureEvent agent-admin writes.
+const FailurePrompt = "The unit {unit} failed. Find out why."
 
 // Agent is the name of the chain's agent in role.
 func Agent(name, role string) string { return name + "-" + suffixes[role] }
@@ -48,6 +58,11 @@ func Create(a *admin.Admin, name string, opts Options) error {
 	}
 	if opts.NoPlanner && opts.SupervisedSnapshots {
 		return errors.New("--supervised-snapshots is for the planner, which --no-planner leaves out")
+	}
+	if len(opts.OnFailure) > 0 {
+		if err := config.CheckEventUnits(opts.OnFailure); err != nil {
+			return fmt.Errorf("--on-failure: %w", err)
+		}
 	}
 	if _, err := os.Stat(a.Path(admin.AgentsServer)); err != nil {
 		return fmt.Errorf("a chain hands its work over by delegation, which is off: enable the gateway's server agents first (%s, user guide chapter 3)", admin.AgentsServer)
@@ -96,11 +111,57 @@ func Create(a *admin.Admin, name string, opts Options) error {
 			snapshots = "bounded within the planner template's envelope"
 		}
 	}
+	started := "from chat or a task (chain events adds the units whose failure starts it)"
+	if len(opts.OnFailure) > 0 {
+		if _, err := templates.SetEventUnits(a, Agent(name, "triage"), FailureEvent, opts.OnFailure, FailurePrompt); err != nil {
+			return undo(err)
+		}
+		started = "when " + strings.Join(opts.OnFailure, ", ") + " fails, or from chat or a task"
+	}
 	var agents []string
 	for _, r := range roles {
 		agents = append(agents, Agent(name, r))
 	}
-	fmt.Fprintf(a.Out, "chain %s created: %s; snapshots: %s\n", name, strings.Join(agents, " → "), snapshots)
+	fmt.Fprintf(a.Out, "chain %s created: %s; snapshots: %s; started %s\n", name, strings.Join(agents, " → "), snapshots, started)
+	return nil
+}
+
+// Events sets the units whose failure starts the chain's triage: its
+// event FailureEvent, added if it is missing, its prompt and interval
+// kept if it is there. No units remove the event. The triage's other
+// events stay as they are.
+func Events(a *admin.Admin, name string, units []string) error {
+	if len(units) > 0 {
+		if err := config.CheckEventUnits(units); err != nil {
+			return err
+		}
+	}
+	chains, err := List(a)
+	if err != nil {
+		return err
+	}
+	c := chains[name]
+	if c == nil {
+		return fmt.Errorf("no chain %q (agent-admin chains lists them)", name)
+	}
+	triage := c.Agents["triage"]
+	if triage == "" {
+		return fmt.Errorf("chain %s has no triage agent: create it again (agent-admin chain create)", name)
+	}
+	changed, err := templates.SetEventUnits(a, triage, FailureEvent, units, FailurePrompt)
+	if err != nil {
+		return err
+	}
+	switch {
+	case !changed && len(units) == 0:
+		fmt.Fprintf(a.Out, "chain %s: no unit's failure starts it already (event %s of %s)\n", name, FailureEvent, triage)
+	case !changed:
+		fmt.Fprintf(a.Out, "chain %s: started when %s fails already\n", name, strings.Join(units, ", "))
+	case len(units) == 0:
+		fmt.Fprintf(a.Out, "chain %s: no unit's failure starts it any more: %s's event %s is removed\n", name, triage, FailureEvent)
+	default:
+		fmt.Fprintf(a.Out, "chain %s: started when %s fails (%s's event %s)\n", name, strings.Join(units, ", "), triage, FailureEvent)
+	}
 	return nil
 }
 

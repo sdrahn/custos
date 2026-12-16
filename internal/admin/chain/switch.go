@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/sdrahn/custos/internal/admin"
@@ -21,6 +22,9 @@ type Chain struct {
 	Order []string `json:"order"`
 	// Planner: triage hands over to the planner.
 	Planner bool `json:"planner"`
+	// OnFailure are the units whose failure starts the chain: those of
+	// its triage's events (§15), sorted.
+	OnFailure []string `json:"on_failure"`
 }
 
 // List is the host's chains, by name, from the agents' recorded places.
@@ -59,10 +63,24 @@ func List(a *admin.Admin) (map[string]*Chain, error) {
 		}
 		c := out[l.Chain]
 		if c == nil {
-			c = &Chain{Agents: map[string]string{}, Order: []string{}}
+			c = &Chain{Agents: map[string]string{}, Order: []string{}, OnFailure: []string{}}
 			out[l.Chain] = c
 		}
 		c.Agents[l.Role] = n
+		if l.Role == "triage" {
+			cfg, err := config.Load(a.AgentDir(n))
+			if err != nil {
+				return nil, err
+			}
+			for _, e := range cfg.Events {
+				for _, u := range e.OnUnitFailure {
+					if !slices.Contains(c.OnFailure, u) {
+						c.OnFailure = append(c.OnFailure, u)
+					}
+				}
+			}
+			sort.Strings(c.OnFailure)
+		}
 		next[n] = l.Next
 	}
 	for _, c := range out {
