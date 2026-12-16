@@ -245,3 +245,23 @@ func TestOpenShellSandbox(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckEventUnits(t *testing.T) {
+	if err := CheckEventUnits([]string{"nginx.service", "data.mount"}); err != nil {
+		t.Error(err)
+	}
+	for _, c := range []struct {
+		units []string
+		says  string
+	}{
+		{nil, "1 to 32"},
+		{[]string{"nginx"}, "want a unit name"},
+		{[]string{"getty@tty1.service"}, "no template instance"},
+		{[]string{"custos-demote.service"}, "Custos's own units"},
+		{[]string{"a.service", "a.service"}, "twice"},
+	} {
+		if err := CheckEventUnits(c.units); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%v: %v, want %q", c.units, err, c.says)
+		}
+	}
+}

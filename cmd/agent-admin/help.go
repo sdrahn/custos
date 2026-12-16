@@ -77,14 +77,18 @@ var help = sortedHelp([]helpGroup{
 			"Give the agent its template's configuration, its permissions, or both (without either option).",
 			"The agent keeps its name, model, schedules, events, sandbox, gateway connection, mode, categories and credentials.",
 		}},
-		{"chain create NAME [--no-planner] [--supervised-snapshots]", []string{
+		{"chain create NAME [--no-planner] [--supervised-snapshots] [--on-failure UNIT[,UNIT…]]", []string{
 			"Create a chain of agents from the chain templates: NAME-triage hands its plan over to NAME-plan, which takes a snapshot and hands over to NAME-fix. Delegation must be on.",
 			"The planner's snapshots are promoted within its template's envelope, recorded as any promotion. --supervised-snapshots leaves them needing approval; --no-planner leaves the planner out.",
+			"--on-failure starts the triage when one of the units fails (its event unit-failure, damped per unit); without it, the chain starts from chat or a task.",
+		}},
+		{"chain events NAME UNIT…|off", []string{
+			"Set the units whose failure starts the chain's triage (its event unit-failure, added if it is missing, its prompt and interval kept), or remove the event with off.",
 		}},
 		{"chain planner NAME on|off [--supervised-snapshots]", []string{
 			"Turn the chain's planner off (triage hands over to the fixer; the planner agent stays, idle) or on again (created if it is missing, its snapshots promoted unless --supervised-snapshots).",
 		}},
-		{"chains", []string{"The chains of agents, as JSON: their agents by role, the order they hand over in, whether the planner is on."}},
+		{"chains", []string{"The chains of agents, as JSON: their agents by role, the order they hand over in, whether the planner is on, the units whose failure starts them."}},
 	}},
 	{"What an agent may do (enforced by mcp-gateway)", []helpEntry{
 		{"mode NAME advisory|supervised|bounded", []string{"Set the agent's autonomy mode."}},

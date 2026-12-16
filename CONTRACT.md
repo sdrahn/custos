@@ -1521,11 +1521,24 @@ from the agents' places:
 
 ```json
 {"web": {"agents": {"triage": "web-triage", "planner": "web-plan", "fixer": "web-fix"},
-         "order": ["web-triage", "web-plan", "web-fix"], "planner": true}}
+         "order": ["web-triage", "web-plan", "web-fix"], "planner": true,
+         "on_failure": ["nginx.service"]}}
 ```
 
 `order` follows `next` from triage; `planner` is whether triage hands
-over to the planner.
+over to the planner; `on_failure` are the units whose failure starts
+the chain, those of triage's events (§15), sorted (`[]` for none).
+
+A chain starts from chat or a task on triage's socket, and when a unit
+fails that triage has an event for. `chain create NAME --on-failure
+UNIT[,UNIT…]` writes that event into triage's `agent.yaml` after the
+agents are created: the event `unit-failure`, its prompt `The unit
+{unit} failed. Find out why.`, damped as any event. The units are
+checked as `on_unit_failure` checks them before anything is created.
+`agent-admin chain events NAME UNIT…` sets the units of that event, adds
+it if it is missing and keeps its prompt and interval if it is there;
+`chain events NAME off` removes it. Triage's other events and the rest
+of its `agent.yaml` stay as they are; `apply-template` keeps them all.
 
 Creating an agent from a template records the template's name in
 `/etc/custos/agents/<name>/template`. `agent-admin compare` shows how an
@@ -1824,9 +1837,10 @@ standard error:
 | `create NAME --from FILE` | `FILE` `-` (here and for `edit` and `check`) is stdin, so a control plane needs no file of its own. Validates; writes the sysusers.d file and runs `systemd-sysusers`; installs `agent.yaml`; writes the gateway agent data (supervised, no permissions); writes the schedules' timer drop-ins; enables the socket and timers |
 | `edit NAME --from FILE` | validates, replaces `agent.yaml`, syncs schedules (a new schedule's timer is enabled and started, a removed one's disabled; one that stays keeps its state, and restarts for its calendar if it runs); systemd agents: `try-restart agent@<name>.service`; OpenShell agents: the policy, the profile and the sandbox as in §16a (at least `try-restart agent-openshell@<name>.service`). `sandbox.kind` (and `sandbox.openshell_gateway`, `sandbox.openshell_driver`) stay as created |
 | `create NAME --template TEMPLATE [--from FILE \| BACKEND]` | `create` from a template (§14a): its configuration as `draft` gives it (named `NAME`, with the model defaults, for BACKEND), or `FILE`'s; then the template's permissions and mode in the gateway agent data. The template's `backends` must allow where the agent runs (BACKEND, or `FILE`'s `sandbox.kind`); BACKEND is not given with `--from`. With `--sandbox openshell` it prints what is next: `idp-client`, `check-token` and `set-credential`, which makes the sandbox (§16a) |
-| `chain create NAME [--no-planner] [--supervised-snapshots]` | a chain of agents from the chain templates (§14a): `NAME-fix`, `NAME-plan` and `NAME-triage`, each created as `create --template` does with the next agent's name filled in and its place recorded, then the planner's `snapshots` promoted as `promote --despite-readiness` does, unless `--supervised-snapshots`. `--no-planner` leaves the planner out. Refused when delegation is off (no `/etc/mcp-gateway/servers.d/agents.yaml`), when one of the agents exists, or for a category not enabled; on an error, the agents it created are deleted again |
+| `chain create NAME [--no-planner] [--supervised-snapshots] [--on-failure UNIT[,UNIT…]]` | a chain of agents from the chain templates (§14a): `NAME-fix`, `NAME-plan` and `NAME-triage`, each created as `create --template` does with the next agent's name filled in and its place recorded, then the planner's `snapshots` promoted as `promote --despite-readiness` does, unless `--supervised-snapshots`. `--no-planner` leaves the planner out. `--on-failure` gives triage the event `unit-failure` on the units. Refused when delegation is off (no `/etc/mcp-gateway/servers.d/agents.yaml`), when one of the agents exists, for a unit an event may not name, or for a category not enabled; on an error, the agents it created are deleted again |
+| `chain events NAME UNIT…\|off` | the units whose failure starts the chain (§14a): triage's event `unit-failure` names them, added if it is missing, its prompt and interval kept; `off` removes it. Its drop-ins follow as at `edit` (§15) |
 | `chain planner NAME on\|off [--supervised-snapshots]` | the chain's planner in or out (§14a): triage's configuration and delegation permission name the next agent instead, its place records it; `on` creates the planner first where there is none (its snapshots promoted unless `--supervised-snapshots`, refused for an existing planner). `off` keeps the planner agent |
-| `chains` | the host's chains (§14a) as JSON, by name: their agents by role, the order the work is handed over in, and whether the planner is in it. Needs no root where the agents' files are readable |
+| `chains` | the host's chains (§14a) as JSON, by name: their agents by role, the order the work is handed over in, whether the planner is in it, and the units whose failure starts them. Needs no root where the agents' files are readable |
 | `compare [NAME…] [--template TEMPLATE]` | each agent (all without names) against its template (§14a), as JSON: `[{"agent", "template", "recorded", "configuration"?: {"same", "diff"?}, "permissions"?: {"same", "added", "removed"}, "error"?}]`. `template` is the recorded one, or `--template`'s (one agent only); `recorded` whether it is the recorded one. `diff` is a line diff of both configurations as `apply-template` would leave them, comments left out and keys sorted: lines starting `- ` are the agent's, `+ ` the template's, two spaces both, `…` between parts. `added` and `removed` are the permissions applying the template's would add and remove, regardless of order. `error` says why there is no comparison (no template recorded or named, a template that cannot be used) |
 | `apply-template NAME [--template TEMPLATE] [--configuration] [--permissions]` | the template's configuration (as `edit` applies one) and/or permissions (as `permissions` sets them, refused as `create --template` is for a disabled category), both without either option, keeping what §14a lists; then records the template. Without `--template`, the recorded one |
 | `draft NAME [--template TEMPLATE] [BACKEND]` | a new agent's starting configuration on standard output: the template's, or a blank one, named `NAME`, with the model defaults (§14b). BACKEND is where it runs: `--sandbox systemd` (the default) or `--sandbox openshell` with `--openshell-driver container\|systemd` (default `container`), `--openshell-gateway NAME` (default `openshell`) and `--token-url URL` or `--static-token` (and `--gateway-config FILE`, as for `idp-client`). For OpenShell, `gateway.url` is mcp-gateway's `http.audience` and `gateway.oauth` the agent's OAuth client: `client_id` `agent-NAME`, the gateway's `http.scopes`, `token_url` from `--token-url` or, for a Keycloak issuer (`…/realms/<realm>`), its token endpoint (refused otherwise); `--static-token` leaves `oauth` out. Any `gateway.socket` goes, the `sandbox` line names the driver and gateway, comments stay, and the model endpoint is kept (a loopback one becomes the sandbox's name for the host, §16a). Refused when the template's `backends` do not allow it. Needs no root |

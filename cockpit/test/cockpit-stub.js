@@ -202,14 +202,16 @@
               sources: [{ agent: "patch-pilot", activity: "e-33b0cafe", evidence: ["e1"], feedback: fb }],
               state: "rejected", proposed_by: "learner", proposed: ago(86400 * 3), decided_by: "alice", decided: ago(86400 * 2), reason: "the cache was not the cause" });
     }
-    // ?chains: the chain web (agent-admin chain create web, §14a), its
-    // planner in, and one run: web-triage handed over to web-plan, which
+    // ?chains: the chain web (agent-admin chain create web --on-failure
+    // nginx.service,php-fpm.service, §14a), its planner in, and one run: web-triage handed over to web-plan, which
     // handed over to web-fix, whose change waits for an approval.
     const chains = window.__chains = {};
     const chainAgents = ["web-fix", "web-plan", "web-triage"];
     if (query.has("chains")) {
         chains.web = { agents: { triage: "web-triage", planner: "web-plan", fixer: "web-fix" },
-            order: ["web-triage", "web-plan", "web-fix"], planner: true };
+            order: ["web-triage", "web-plan", "web-fix"], planner: true, on_failure: ["nginx.service", "php-fpm.service"] };
+        // db: no planner, and no unit's failure starts it.
+        chains.db = { agents: { triage: "db-triage", fixer: "db-fix" }, order: ["db-triage", "db-fix"], planner: false, on_failure: [] };
         const delegate = to => ({ server: "agents", tool: "delegate", read_only: true, args: { agent: "^" + to + "$" } });
         posture.agents["web-triage"] = { mode: "advisory", paused: false, permissions: [{ server: "systemd", tool: "list_*", read_only: true }, delegate("web-plan")] };
         posture.agents["web-plan"] = { mode: "bounded", paused: false, permissions: [delegate("web-fix")] };

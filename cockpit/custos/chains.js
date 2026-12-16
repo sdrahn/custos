@@ -1,7 +1,8 @@
 /* Chains tab (§14a): the host's agent chains before they run: the order
  * the work is handed over in, whether the planner is in it (switched
  * through the root bridge with agent-admin chain planner), who may hand
- * over to whom by the agents' delegation permissions (§9), and each
+ * over to whom by the agents' delegation permissions (§9), the units
+ * whose failure starts it (§15), and each
  * chain's recent runs with their steps, linked to the Activity tab.
  * Everything here is from agent-admin and the agents' control API.
  */
@@ -84,6 +85,19 @@ function flowView(name, chain) {
     return box;
 }
 
+/* startedBy says what starts the chain: the units whose failure starts
+ * its triage (its events, §15; agent-admin chain events), and chat or a
+ * task, which always can. Nothing from an agent-admin that does not say. */
+function startedBy(name, chain) {
+    if (!chain.on_failure) return null;
+    const units = chain.on_failure;
+    return el("p", { id: "chain-started-" + name }, units.length
+        ? ["Started when ", ...units.flatMap((u, i) => [i > 0 ? (i === units.length - 1 ? " or " : ", ") : "", el("span", { class: "mono" }, u)]),
+            " fails, and from chat or a task."]
+        : ["Started from chat or a task; no unit's failure starts it ",
+            el("span", { class: "muted mono" }, "(agent-admin chain events " + name + " UNIT…)"), "."]);
+}
+
 function plannerSwitch(name, chain) {
     const on = chain.planner;
     const note = el("span", { class: "muted", id: "chain-note-" + name });
@@ -137,7 +151,7 @@ function renderChains(chains) {
         box.replaceChildren(...names.map(name => {
             const chain = chains[name];
             return el("section", { class: "card", id: "chain-" + name },
-                el("h2", null, "Chain " + name), flowView(name, chain), plannerSwitch(name, chain),
+                el("h2", null, "Chain " + name), flowView(name, chain), startedBy(name, chain) || "", plannerSwitch(name, chain),
                 el("h3", null, "Recent runs"), runsView(chain));
         }));
     }
