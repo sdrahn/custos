@@ -11,6 +11,26 @@ added by the pull request that makes the change. `tools/changelog show`
 prints them as the next release's section; a release writes them here.
 The sections below are released and stay as they are.
 
+## v1.0.0-rc3 — 2026-12-16
+
+The third release candidate of Custos 1.0. A chain can now be started
+when a systemd unit fails, as found missing while testing 1.0.0-rc2:
+`agent-admin chain create NAME --on-failure UNIT[,UNIT…]` and
+`agent-admin chain events NAME UNIT…|off` give the chain's triage the
+event `unit-failure` on those units, damped per unit as any event.
+
+Upgrading from 1.0.0-rc2 needs no change to configuration or gateway
+data. To start an existing chain when a unit fails, run `agent-admin
+chain events NAME UNIT…`. Upgrading from 1.0.0-rc1 is as for
+1.0.0-rc2, and from 0.9.x as for 1.0.0-rc1, below.
+
+### Added
+
+- `agent-admin chain create NAME --on-failure UNIT[,UNIT…]` starts the
+  chain's triage when one of the units fails, and `agent-admin chain
+  events NAME UNIT…|off` changes those units later. `agent-admin chains`
+  and Cockpit's Chains tab show them (#415).
+
 ## v1.0.0-rc2 — 2026-12-14
 
 The second release candidate of Custos 1.0, with two fixes found while
