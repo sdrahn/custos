@@ -1,0 +1,243 @@
+package openshell
+
+// A Workstation is the second user of this package (#390): the sandboxes of
+// a developer workstation, where a controller of the workstation's cluster
+// sets one policy for every sandbox, under OpenShell's gateway-wide policy
+// lock, rather than one policy per agent. Custos's own agents keep using
+// Sandbox as it is.
+
+import (
+	"fmt"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// A Workstation is a Sandbox whose policy is OpenShell's gateway-wide
+// policy, set under its lock, for every sandbox of a developer's
+// workstation.
+type Workstation struct {
+	Sandbox
+	// GatewayRule puts the gateway's endpoint into the policy as a plain
+	// rule. Under the gateway-wide policy lock, OpenShell does not add the
+	// rule that attaching the provider adds to a sandbox's own policy, so
+	// without this rule nothing reaches the gateway. The rule is the
+	// profile's endpoint (protocol mcp, every known MCP method, the same
+	// MCP versions), for the GatewayBinaries: OpenShell puts the token in
+	// the requests it inspects there, and only there (the VM suite checks
+	// it).
+	GatewayRule bool
+	// GatewayBinaries are the programs that may reach the gateway, when
+	// they are not those that reach the model (default: Binaries).
+	GatewayBinaries []string
+	// ImageUser leaves the process block out of the policy: the programs
+	// run as the image's user, as in a dev container image that has no
+	// OpenShell sandbox user (default: Custos's, the sandbox user).
+	ImageUser bool
+	// Rules are the network rules that are not derived from the Sandbox:
+	// a package index, the services of the agent's environment, the
+	// editor's schemas. A rule's key in the policy is its name with "-"
+	// replaced by "_"; a key that the Sandbox already uses is refused.
+	Rules []Rule
+	// StablePlaceholder asks OpenShell to keep the placeholder of the
+	// gateway token when the token is replaced (stable_placeholder in the
+	// profile's credential). Without it, `openshell provider update` gives
+	// the new token a new placeholder: the sandbox's environment has the new
+	// one for the processes started after the update, while a process
+	// started before keeps the old placeholder in its environment. OpenShell
+	// still resolves the old placeholder to the old token, so that process
+	// works until the old token expires, then every call it makes to the
+	// gateway is refused with invalid_token (OpenShell 0.1.11, observed on 9
+	// December 2026 with a token that a controller renews before it
+	// expires). An agent passes its own environment to the commands it runs, so the
+	// commands of a long agent session fail that way. With the stable
+	// placeholder, every process keeps one placeholder, which resolves to
+	// the current token.
+	StablePlaceholder bool
+	// ProfileID, DisplayName, Description and TokenDescription replace
+	// Custos's names and texts in the gateway's provider profile (default:
+	// Custos's, which name an agent-<name> subject).
+	ProfileID        string
+	DisplayName      string
+	Description      string
+	TokenDescription string
+}
+
+// A Rule is a network rule of the policy.
+type Rule struct {
+	Name      string
+	Endpoints []RuleEndpoint
+	Binaries  []string
+}
+
+// A RuleEndpoint is an endpoint of a Rule, with the fields of OpenShell's
+// policy schema that the PoC uses. A field left empty is left out.
+type RuleEndpoint struct {
+	Host        string
+	Port        int
+	Ports       []int
+	Protocol    string
+	Enforcement string
+	Access      string
+	// Allow are the requests a rest endpoint lets through.
+	Allow      []Allow
+	TLS        string
+	AllowedIPs []string
+}
+
+// An Allow is one allowed request of a rest endpoint: a method and a path
+// pattern ("GET", "/libraries/python/**").
+type Allow struct {
+	Method string `yaml:"method"`
+	Path   string `yaml:"path"`
+}
+
+type ruleEndpoint struct {
+	Host        string         `yaml:"host"`
+	Port        int            `yaml:"port,omitempty"`
+	Ports       []int          `yaml:"ports,omitempty,flow"`
+	Protocol    string         `yaml:"protocol,omitempty"`
+	Enforcement string         `yaml:"enforcement,omitempty"`
+	Access      string         `yaml:"access,omitempty"`
+	Rules       []allowRule    `yaml:"rules,omitempty"`
+	TLS         string         `yaml:"tls,omitempty"`
+	AllowedIPs  []string       `yaml:"allowed_ips,omitempty,flow"`
+	MCP         map[string]any `yaml:"mcp,omitempty"`
+}
+
+type allowRule struct {
+	Allow Allow `yaml:"allow"`
+}
+
+type ruleDoc struct {
+	Name      string         `yaml:"name"`
+	Endpoints []ruleEndpoint `yaml:"endpoints"`
+	Binaries  []binary       `yaml:"binaries"`
+}
+
+// GatewayKey is the key of the gateway's rule in the policy.
+const GatewayKey = "gateway"
+
+// Policy is the gateway-wide policy: the Sandbox's policy, with the
+// gateway's rule, the Rules, and without the process block when
+// ImageUser is set. Keys are sorted, as in the Sandbox's policy.
+func (w Workstation) Policy() ([]byte, error) {
+	b, err := w.Sandbox.Policy()
+	if err != nil {
+		return nil, err
+	}
+	var top map[string]yaml.Node
+	if err := yaml.Unmarshal(b, &top); err != nil {
+		return nil, err
+	}
+	rules := map[string]yaml.Node{}
+	if n, ok := top["network_policies"]; ok {
+		if err := n.Decode(&rules); err != nil {
+			return nil, err
+		}
+	}
+	add := func(key string, v any) error {
+		if _, dup := rules[key]; dup {
+			return fmt.Errorf("rule %q: the policy already has a rule with this key", key)
+		}
+		var n yaml.Node
+		if err := n.Encode(v); err != nil {
+			return err
+		}
+		rules[key] = n
+		return nil
+	}
+	if w.GatewayRule {
+		gw, err := hostPort(w.GatewayURL)
+		if err != nil {
+			return nil, fmt.Errorf("gateway.url: %w", err)
+		}
+		r := ruleDoc{Name: GatewayKey, Binaries: binaries(w.gatewayBinaries()), Endpoints: []ruleEndpoint{{
+			Host: gw.host, Port: gw.port, Protocol: "mcp", Enforcement: "enforce", MCP: w.mcp(),
+		}}}
+		if err := add(GatewayKey, r); err != nil {
+			return nil, err
+		}
+	}
+	for _, r := range w.Rules {
+		if r.Name == "" || len(r.Endpoints) == 0 || len(r.Binaries) == 0 {
+			return nil, fmt.Errorf("rule %q: a rule needs a name, endpoints and binaries", r.Name)
+		}
+		if err := add(strings.ReplaceAll(r.Name, "-", "_"), r.doc()); err != nil {
+			return nil, err
+		}
+	}
+	var n yaml.Node
+	if err := n.Encode(rules); err != nil {
+		return nil, err
+	}
+	top["network_policies"] = n
+	if w.ImageUser {
+		delete(top, "process")
+	}
+	return yaml.Marshal(top)
+}
+
+// Profile is the Sandbox's provider profile for the gateway, with the
+// GatewayBinaries and the names and texts of the Workstation.
+func (w Workstation) Profile() ([]byte, error) {
+	s := w.Sandbox
+	s.Binaries = w.gatewayBinaries()
+	b, err := s.Profile()
+	if err != nil {
+		return nil, err
+	}
+	var p yaml.Node
+	if err := yaml.Unmarshal(b, &p); err != nil {
+		return nil, err
+	}
+	doc := p.Content[0]
+	set := func(m *yaml.Node, key, value string) {
+		if value == "" {
+			return
+		}
+		for i := 0; i+1 < len(m.Content); i += 2 {
+			if m.Content[i].Value == key {
+				m.Content[i+1].SetString(value)
+			}
+		}
+	}
+	set(doc, "id", w.ProfileID)
+	set(doc, "display_name", w.DisplayName)
+	set(doc, "description", w.Description)
+	for i := 0; i+1 < len(doc.Content); i += 2 {
+		if doc.Content[i].Value == "credentials" {
+			for _, c := range doc.Content[i+1].Content {
+				set(c, "description", w.TokenDescription)
+				if w.StablePlaceholder {
+					c.Content = append(c.Content,
+						&yaml.Node{Kind: yaml.ScalarNode, Value: "stable_placeholder"},
+						&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
+				}
+			}
+		}
+	}
+	return yaml.Marshal(&p)
+}
+
+func (w Workstation) gatewayBinaries() []string {
+	return orDefault(w.GatewayBinaries, orDefault(w.Binaries, []string{Launcher}))
+}
+
+// mcp is the MCP inspection of the gateway's endpoint, as in the profile.
+func (w Workstation) mcp() map[string]any {
+	return map[string]any{"allow_all_known_mcp_methods": true, "versions": orDefault(w.MCPVersions, MCPVersions)}
+}
+
+func (r Rule) doc() ruleDoc {
+	d := ruleDoc{Name: r.Name, Binaries: binaries(r.Binaries)}
+	for _, e := range r.Endpoints {
+		re := ruleEndpoint{Host: e.Host, Port: e.Port, Ports: e.Ports, Protocol: e.Protocol, Enforcement: e.Enforcement,
+			Access: e.Access, TLS: e.TLS, AllowedIPs: e.AllowedIPs}
+		for _, a := range e.Allow {
+			re.Rules = append(re.Rules, allowRule{a})
+		}
+		d.Endpoints = append(d.Endpoints, re)
+	}
+	return d
+}

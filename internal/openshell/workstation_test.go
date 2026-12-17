@@ -1,0 +1,132 @@
+package openshell
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+func workstation() Workstation {
+	return Workstation{
+		Sandbox: Sandbox{
+			Name:          "sandbox-agent",
+			GatewayURL:    "https://mcp-gateway.mcp-gateway.svc.cluster.local/mcp",
+			Binaries:      []string{"/usr/local/bin/claude"},
+			Models:        []Endpoint{{"api.anthropic.com", 443}},
+			InspectModels: true,
+			TokenEnv:      "MCP_GATEWAY_TOKEN",
+			ReadWrite:     []string{"/workspace"},
+		},
+		GatewayRule:     true,
+		GatewayBinaries: []string{"/usr/local/bin/envctl"},
+		ImageUser:       true,
+		Rules: []Rule{{
+			Name:      "environment-services",
+			Endpoints: []RuleEndpoint{{Host: "*.agent-environment.svc.cluster.local", Ports: []int{80, 5432}, Protocol: "tcp", TLS: "skip", AllowedIPs: []string{"10.43.0.0/16"}}},
+			Binaries:  []string{"/**"},
+		}, {
+			Name:      "editor-schemas",
+			Endpoints: []RuleEndpoint{{Host: "raw.githubusercontent.com", Port: 443, Protocol: "rest", Enforcement: "enforce", Allow: []Allow{{"GET", "/devcontainers/**"}}}},
+			Binaries:  []string{"/sandbox/node"},
+		}},
+		ProfileID: "tool-gateway",
+	}
+}
+
+type policy struct {
+	Process map[string]string
+	Rules   map[string]struct {
+		Name      string
+		Endpoints []map[string]any
+		Binaries  []map[string]string
+	} `yaml:"network_policies"`
+}
+
+// The gateway's rule, the Rules and the Sandbox's model rule, each for its
+// own programs; no process block with ImageUser.
+func TestWorkstationPolicy(t *testing.T) {
+	b, err := workstation().Policy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p policy
+	if err := yaml.Unmarshal(b, &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Process != nil || len(p.Rules) != 4 {
+		t.Fatalf("process or rules:\n%s", b)
+	}
+	gw := p.Rules[GatewayKey]
+	if gw.Endpoints[0]["host"] != "mcp-gateway.mcp-gateway.svc.cluster.local" || gw.Endpoints[0]["port"] != 443 ||
+		gw.Endpoints[0]["protocol"] != "mcp" || gw.Binaries[0]["path"] != "/usr/local/bin/envctl" {
+		t.Errorf("gateway rule:\n%s", b)
+	}
+	if m := p.Rules["model"]; m.Endpoints[0]["protocol"] != "rest" || m.Endpoints[0]["access"] != "full" || m.Binaries[0]["path"] != "/usr/local/bin/claude" {
+		t.Errorf("model rule:\n%s", b)
+	}
+	es := p.Rules["environment_services"]
+	if es.Name != "environment-services" || es.Endpoints[0]["tls"] != "skip" || es.Endpoints[0]["port"] != nil {
+		t.Errorf("environment rule:\n%s", b)
+	}
+	if !strings.Contains(string(b), "allow:\n                      method: GET") && !strings.Contains(string(b), "method: GET") {
+		t.Errorf("editor rule:\n%s", b)
+	}
+	again, _ := workstation().Policy()
+	if !bytes.Equal(b, again) {
+		t.Error("two runs differ")
+	}
+	w := workstation()
+	w.ImageUser = false
+	b, _ = w.Policy()
+	if err := yaml.Unmarshal(b, &p); err != nil || p.Process["run_as_user"] != "sandbox" {
+		t.Errorf("Custos's process block:\n%s", b)
+	}
+}
+
+// A rule cannot take the key of another, and needs endpoints and binaries.
+func TestWorkstationRefusals(t *testing.T) {
+	w := workstation()
+	w.Rules = append(w.Rules, Rule{Name: "model", Endpoints: w.Rules[0].Endpoints, Binaries: []string{"/x"}})
+	if _, err := w.Policy(); err == nil {
+		t.Error("a rule named model")
+	}
+	w = workstation()
+	w.Rules = []Rule{{Name: "empty"}}
+	if _, err := w.Policy(); err == nil {
+		t.Error("a rule without endpoints")
+	}
+}
+
+// The gateway's profile: Custos's, with the gateway's programs and the
+// Workstation's id.
+func TestWorkstationProfile(t *testing.T) {
+	b, err := workstation().Profile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		ID          string
+		Category    string
+		Binaries    []string
+		Credentials []struct {
+			Name    string
+			EnvVars []string `yaml:"env_vars"`
+		}
+		Endpoints []map[string]any
+	}
+	if err := yaml.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
+	w := workstation()
+	w.StablePlaceholder = true
+	sb, err := w.Profile()
+	if err != nil || !strings.Contains(string(sb), "stable_placeholder: true") || strings.Contains(string(b), "stable_placeholder") {
+		t.Errorf("stable placeholder: %v\n%s", err, sb)
+	}
+	if f.ID != "tool-gateway" || f.Category != "data" || len(f.Binaries) != 1 || f.Binaries[0] != "/usr/local/bin/envctl" ||
+		f.Credentials[0].EnvVars[0] != "MCP_GATEWAY_TOKEN" || f.Endpoints[0]["protocol"] != "mcp" {
+		t.Errorf("profile:\n%s", b)
+	}
+}
