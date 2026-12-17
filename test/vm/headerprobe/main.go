@@ -16,8 +16,13 @@
 //	    sends one request, with "Authorization: Bearer <VAR's value>" when
 //	    --env is given, and prints "status N". --mcp-initialize: an MCP
 //	    initialize request (a POST), as a client opens a session. A POST
-//	    without it sends a small chat completion request. Exit status 0
-//	    when an answer came, 1 when none did, 3 when VAR is empty.
+//	    without it sends a small chat completion request. When the answer
+//	    is not a 2xx and its body is a JSON object whose "error" is a code
+//	    (lower case, digits and "_", as OpenShell's proxy writes them), the
+//	    line is "status N code": "status 403 credential_endpoint_mismatch".
+//	    Its last line is always "status …", or "no answer: …" when none
+//	    came. Exit status 0 when an answer came, 1 when none did, 3 when
+//	    VAR is empty.
 //
 // The kinds: none (empty), placeholder (OpenShell's, openshell:…), jwt
 // (three dot-separated base64url parts, as the test issuer's tokens),
@@ -243,8 +248,36 @@ func send(args []string, out io.Writer) int {
 		fmt.Fprintln(out, "no answer:", err)
 		return 1
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	resp.Body.Close()
+	if code := ErrorCode(resp.StatusCode, b); code != "" {
+		fmt.Fprintf(out, "status %d %s\n", resp.StatusCode, code)
+		return 0
+	}
 	fmt.Fprintf(out, "status %d\n", resp.StatusCode)
 	return 0
+}
+
+// ErrorCode is the "error" of a refusal's JSON body when it is a code, and
+// "" otherwise: never free text, which could carry a value.
+func ErrorCode(status int, body []byte) string {
+	if status >= 200 && status < 300 {
+		return ""
+	}
+	var v struct {
+		Error any `json:"error"`
+	}
+	if json.Unmarshal(body, &v) != nil {
+		return ""
+	}
+	s, ok := v.Error.(string)
+	if !ok || s == "" || len(s) > 64 {
+		return ""
+	}
+	for _, c := range s {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
+			return ""
+		}
+	}
+	return s
 }

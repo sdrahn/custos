@@ -14,7 +14,13 @@
 //
 // The agent's own model endpoint stays as Custos renders it.
 //
+// With --profile ID it prints instead the Workstation's provider profile
+// for the gateway, under that id, with stable_placeholder: the VM suite
+// imports it, to see that OpenShell takes the field.
+//
 // Usage: workstation-policy --dir /etc/custos/agents/sb --probe /sandbox/headerprobe --library HOST:PORT --model HOST:PORT
+//
+//	workstation-policy --dir /etc/custos/agents/sb --profile ID
 package main
 
 import (
@@ -33,7 +39,17 @@ func main() {
 	probe := flag.String("probe", "", "the probe's path in the sandbox")
 	library := flag.String("library", "", "the package index's host:port (HTTPS)")
 	model := flag.String("model", "", "the second model endpoint's host:port (plain HTTP)")
+	profileID := flag.String("profile", "", "print the provider profile, with stable_placeholder, under this id")
 	flag.Parse()
+	if *dir != "" && *profileID != "" {
+		b, err := profile(*dir, *profileID)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "workstation-policy:", err)
+			os.Exit(1)
+		}
+		os.Stdout.Write(b)
+		return
+	}
 	if *dir == "" || *probe == "" || *library == "" || *model == "" {
 		fmt.Fprintln(os.Stderr, "usage: workstation-policy --dir DIR --probe PATH --library HOST:PORT --model HOST:PORT")
 		os.Exit(2)
@@ -81,6 +97,20 @@ func policy(dir, probe, library, model string) ([]byte, error) {
 		},
 	}
 	return w.Policy()
+}
+
+func profile(dir, id string) ([]byte, error) {
+	cfg, err := config.Load(dir)
+	if err != nil {
+		return nil, err
+	}
+	s, err := openshell.FromConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	w := openshell.Workstation{Sandbox: s, GatewayRule: true, StablePlaceholder: true, ProfileID: id,
+		DisplayName: "Custos workstation check", Description: "The VM suite's check of stable_placeholder (#390)"}
+	return w.Profile()
 }
 
 func hostPort(s string) (string, int, error) {

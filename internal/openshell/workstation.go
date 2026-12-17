@@ -8,6 +8,7 @@ package openshell
 
 import (
 	"fmt"
+	"path"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -23,9 +24,14 @@ type Workstation struct {
 	// rule that attaching the provider adds to a sandbox's own policy, so
 	// without this rule nothing reaches the gateway. The rule is the
 	// profile's endpoint (protocol mcp, every known MCP method, the same
-	// MCP versions), for the GatewayBinaries: OpenShell puts the token in
-	// the requests it inspects there, and only there (the VM suite checks
-	// it).
+	// MCP versions), for the GatewayBinaries. The token goes to the gateway
+	// and nowhere else: OpenShell binds the profile's credential to the
+	// profile's endpoint, resolves its placeholder in requests to that
+	// endpoint only, and refuses a request that carries it to another
+	// endpoint whose TLS it terminates (403 credential_endpoint_mismatch);
+	// at an endpoint it does not terminate (tls: skip) the placeholder goes
+	// out as it is. The VM suite checks the three under the lock
+	// (OpenShell 0.1.11).
 	GatewayRule bool
 	// GatewayBinaries are the programs that may reach the gateway, when
 	// they are not those that reach the model (default: Binaries).
@@ -37,7 +43,10 @@ type Workstation struct {
 	// Rules are the network rules that are not derived from the Sandbox:
 	// a package index, the services of the agent's environment, the
 	// editor's schemas. A rule's key in the policy is its name with "-"
-	// replaced by "_"; a key that the Sandbox already uses is refused.
+	// replaced by "_"; a key that the Sandbox already uses is refused, and
+	// so is a rule that names the gateway's endpoint (its host, or a glob
+	// that matches it, with its port or no port): only the gateway's rule
+	// names it, with the MCP inspection.
 	Rules []Rule
 	// StablePlaceholder asks OpenShell to keep the placeholder of the
 	// gateway token when the token is replaced (stable_placeholder in the
@@ -147,11 +156,13 @@ func (w Workstation) Policy() ([]byte, error) {
 		rules[key] = n
 		return nil
 	}
-	if w.GatewayRule {
-		gw, err := hostPort(w.GatewayURL)
-		if err != nil {
+	var gw hp
+	if w.GatewayRule || w.GatewayURL != "" {
+		if gw, err = hostPort(w.GatewayURL); err != nil {
 			return nil, fmt.Errorf("gateway.url: %w", err)
 		}
+	}
+	if w.GatewayRule {
 		r := ruleDoc{Name: GatewayKey, Binaries: binaries(w.gatewayBinaries()), Endpoints: []ruleEndpoint{{
 			Host: gw.host, Port: gw.port, Protocol: "mcp", Enforcement: "enforce", MCP: w.mcp(),
 		}}}
@@ -162,6 +173,12 @@ func (w Workstation) Policy() ([]byte, error) {
 	for _, r := range w.Rules {
 		if r.Name == "" || len(r.Endpoints) == 0 || len(r.Binaries) == 0 {
 			return nil, fmt.Errorf("rule %q: a rule needs a name, endpoints and binaries", r.Name)
+		}
+		for _, e := range r.Endpoints {
+			if gw.host != "" && e.names(gw.host, gw.port) {
+				return nil, fmt.Errorf("rule %q: %s names the gateway's endpoint %s:%d, which only the gateway's rule names (GatewayRule)",
+					r.Name, e.Host, gw.host, gw.port)
+			}
 		}
 		if err := add(strings.ReplaceAll(r.Name, "-", "_"), r.doc()); err != nil {
 			return nil, err
@@ -227,6 +244,29 @@ func (w Workstation) gatewayBinaries() []string {
 // mcp is the MCP inspection of the gateway's endpoint, as in the profile.
 func (w Workstation) mcp() map[string]any {
 	return map[string]any{"allow_all_known_mcp_methods": true, "versions": orDefault(w.MCPVersions, MCPVersions)}
+}
+
+// names tells whether the endpoint covers host:port: the same host, or a
+// glob of OpenShell's that matches it ("*" here also matches dots, which
+// refuses more than OpenShell would let through), and the port, or no
+// port at all.
+func (e RuleEndpoint) names(host string, port int) bool {
+	h, want := strings.ToLower(e.Host), strings.ToLower(host)
+	if ok, _ := path.Match(h, want); !ok && h != want {
+		return false
+	}
+	if e.Port == 0 && len(e.Ports) == 0 {
+		return true
+	}
+	if e.Port == port {
+		return true
+	}
+	for _, p := range e.Ports {
+		if p == port {
+			return true
+		}
+	}
+	return false
 }
 
 func (r Rule) doc() ruleDoc {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -106,5 +107,40 @@ func TestInitialize(t *testing.T) {
 	}
 	if got["method"] != "initialize" || !strings.Contains(accept, "text/event-stream") {
 		t.Errorf("request %v, Accept %q", got, accept)
+	}
+}
+
+// A refusal's code, as OpenShell's proxy writes it, and nothing else.
+func TestErrorCode(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		body   string
+		want   string
+	}{
+		{403, `{"error":"credential_endpoint_mismatch","detail":"credential is not authorized for this request endpoint"}`, "credential_endpoint_mismatch"},
+		{401, `{"error":"invalid_token"}`, "invalid_token"},
+		{200, `{"error":"credential_endpoint_mismatch"}`, ""},
+		{401, `{"error":"Bearer abc.def.ghi"}`, ""},
+		{403, `{"error":{"code":1}}`, ""},
+		{403, `Forbidden`, ""},
+		{502, ``, ""},
+	} {
+		if got := ErrorCode(c.status, []byte(c.body)); got != c.want {
+			t.Errorf("%d %s: %q, want %q", c.status, c.body, got, c.want)
+		}
+	}
+}
+
+// send prints the code on the status line.
+func TestSendRefusal(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"error":"credential_endpoint_mismatch","detail":"x"}`)
+	}))
+	defer srv.Close()
+	var out bytes.Buffer
+	if rc := send([]string{"--url", srv.URL}, &out); rc != 0 || out.String() != "status 403 credential_endpoint_mismatch\n" {
+		t.Errorf("rc %d, %q", rc, out.String())
 	}
 }

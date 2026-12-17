@@ -97,6 +97,29 @@ func TestWorkstationRefusals(t *testing.T) {
 	if _, err := w.Policy(); err == nil {
 		t.Error("a rule without endpoints")
 	}
+	// A rule that names the gateway's endpoint, which only the gateway's
+	// rule names; the same host on another port is not the gateway.
+	for _, e := range []RuleEndpoint{
+		{Host: "mcp-gateway.mcp-gateway.svc.cluster.local", Port: 443, Protocol: "rest"},
+		{Host: "MCP-Gateway.mcp-gateway.svc.cluster.local", Ports: []int{80, 443}, Protocol: "tcp"},
+		{Host: "*.mcp-gateway.svc.cluster.local", Ports: []int{443}, Protocol: "tcp", TLS: "skip"},
+		{Host: "mcp-gateway.mcp-gateway.svc.cluster.local", Protocol: "tcp"},
+	} {
+		for _, gatewayRule := range []bool{true, false} {
+			w = workstation()
+			w.GatewayRule = gatewayRule
+			w.Rules = append(w.Rules, Rule{Name: "around", Endpoints: []RuleEndpoint{e}, Binaries: []string{"/x"}})
+			if _, err := w.Policy(); err == nil || !strings.Contains(err.Error(), "the gateway's endpoint") {
+				t.Errorf("a rule naming the gateway (%+v, GatewayRule %v): %v", e, gatewayRule, err)
+			}
+		}
+	}
+	w = workstation()
+	w.Rules = append(w.Rules, Rule{Name: "beside", Binaries: []string{"/x"},
+		Endpoints: []RuleEndpoint{{Host: "mcp-gateway.mcp-gateway.svc.cluster.local", Port: 8443, Protocol: "tcp"}}})
+	if _, err := w.Policy(); err != nil {
+		t.Errorf("the gateway's host on another port: %v", err)
+	}
 }
 
 // The gateway's profile: Custos's, with the gateway's programs and the

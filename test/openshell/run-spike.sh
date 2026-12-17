@@ -822,15 +822,21 @@ EOF
 	# for the coding agents of a developer workstation. Under the lock
 	# OpenShell adds no rule for the provider, so the policy names the
 	# gateway itself. The property to keep: the gateway token reaches the
-	# gateway and no other endpoint, in particular not an inspected model
-	# endpoint nor an extra inspected rest rule (a package index, as the
-	# PoC's trusted_libraries). The policy is made from sb's agent.yaml
+	# gateway and no other endpoint. OpenShell binds the provider's
+	# credential to the profile's endpoint: it resolves the placeholder in
+	# requests to the gateway only, refuses a request that carries it to
+	# another endpoint whose TLS it terminates (403
+	# credential_endpoint_mismatch), and sends it as it is where it does not
+	# terminate TLS (tls: skip). The policy is made from sb's agent.yaml
 	# (test/vm/workstation-policy) and lets a probe (test/vm/headerprobe)
 	# reach the gateway and two echoes on this host, which record the kind
-	# of what each request's headers carried, never a value: the package
-	# index over HTTPS (the gateway's certificate, which OpenShell's proxy
-	# trusts), the model endpoint over plain HTTP. The systemd driver has
-	# no image to put the probe into: not checked there.
+	# of what each request's headers carried, never a value: a package
+	# index over HTTPS, an inspected rest rule as the PoC's
+	# trusted_libraries (the gateway's certificate, which OpenShell's proxy
+	# trusts), and a model endpoint over plain HTTP. Every check that
+	# expects a refusal first sees that the probe ran: its last line is
+	# its own ("status N …" or "no answer: …"). The systemd driver has no
+	# image to put the probe into: not checked there.
 	if [ "$runtime" = systemd ]; then
 		skip "the gateway-wide policy lock (the probe goes into a container sandbox)"
 	else
@@ -842,8 +848,33 @@ EOF
 		model_url=http://$gw_host:18462/probe/model/v1/chat/completions
 		hp_has() { jq -s -e "any(.[]; $1)" "$hp_log" >/dev/null 2>&1; }
 		probe() { osh sandbox exec -n agent-sb -- /sandbox/headerprobe "$@" </dev/null 2>&1; }
-		probe_status() { local want=$1; shift; probe send "$@" | tail -n1 | grep -qx "status $want"; }
+		# probe_last URL [ARGS]: the last line of one request's probe.
+		probe_last() { local url=$1; shift; probe send --url "$url" "$@" | tail -n1; }
+		# probe_says LINE URL [ARGS]: exactly that line ("status 403 credential_endpoint_mismatch").
+		probe_says() { local want=$1 url=$2; shift 2; [ "$(probe_last "$url" "$@")" = "$want" ]; }
+		# probe_status N URL [ARGS]: an answer with that status, whatever its code.
+		probe_status() {
+			local want=$1 url=$2 l; shift 2
+			l=$(probe_last "$url" "$@")
+			[ "$l" = "status $want" ] || [ "${l#"status $want "}" != "$l" ]
+		}
+		# probe_refused URL [ARGS]: the probe ran and did not get through
+		# (a status that is not 2xx, or no answer); a usage message or an
+		# exec failure is not a refusal.
+		probe_refused() {
+			local l; l=$(probe_last "$@")
+			case $l in
+			"status 2"*) return 1 ;;
+			"status "* | "no answer: "*) return 0 ;;
+			*) return 1 ;;
+			esac
+		}
 		probe_env_is() { [ "$(probe env AGENT_GATEWAY_TOKEN | tail -n1)" = "$1" ]; }
+		probe_says_why() { echo "    | the probe says: $(probe send --url "$@" | tail -n 2 | tr '\n' ' ')"; }
+		supervisor_says() {
+			timeout 5 /usr/libexec/custos/agent-openshell-logs agent-sb </dev/null 2>&1 |
+				grep -iE "$1|credential|mismatch|denied" | tail -n 8 | cut -c1-240 | sed 's/^/    | supervisor: /'
+		}
 		policy_global() { osh policy get agent-sb --full -o json 2>/dev/null | jq -e '.policy_source == "global"' >/dev/null; }
 		# The echo knows a token when it sees one: a token of the issuer,
 		# sent from the host (a file of headers: no token on a command line).
@@ -862,7 +893,22 @@ EOF
 			openshell -g openshell sandbox exec -n agent-sb -- chmod 0755 /sandbox/headerprobe </dev/null >/dev/null 2>&1"
 		check "in the sandbox, AGENT_GATEWAY_TOKEN holds a placeholder, not the token" probe_env_is placeholder ||
 			echo "    | the probe says: $(probe env AGENT_GATEWAY_TOKEN | tail -n 3 | tr '\n' ' ')"
-		check "before the lock, the probe does not reach the package index (sb's own policy)" not probe_status 200 "$lib_url"
+		check "before the lock, sb's own policy refuses the package index (the probe ran)" probe_refused "$lib_url" ||
+			probe_says_why "$lib_url"
+
+		# OpenShell takes a provider profile with stable_placeholder (the
+		# Workstation's StablePlaceholder), and keeps the field.
+		/usr/libexec/custos/tests/workstation-policy --dir /etc/custos/agents/sb --profile custos-ws-check \
+			>"$work/ws-profile.yaml" 2>"$work/ws-profile.err"
+		check "the workstation's provider profile has stable_placeholder" grep -q "stable_placeholder: true" "$work/ws-profile.yaml" ||
+			sed 's/^/    | /' "$work/ws-profile.err"
+		check "OpenShell imports it" osh profile import -f "$work/ws-profile.yaml" --global ||
+			osh profile import -f "$work/ws-profile.yaml" --global 2>&1 | tail -n 6 | sed 's/^/    | /'
+		check "and keeps stable_placeholder" bash -c \
+			"{ openshell -g openshell profile export custos-ws-check --global 2>/dev/null || openshell -g openshell profile export custos-ws-check 2>/dev/null; } |
+			grep -qE 'stable_placeholder\"?: *true'"
+		osh profile delete custos-ws-check --global >/dev/null 2>&1
+
 		/usr/libexec/custos/tests/workstation-policy --dir /etc/custos/agents/sb --probe /sandbox/headerprobe \
 			--library "$gw_host:18461" --model "$gw_host:18462" >"$work/workstation-policy.yaml" 2>"$work/workstation-policy.err"
 		check "the workstation's policy is made from sb's agent.yaml" test -s "$work/workstation-policy.yaml" ||
@@ -871,16 +917,34 @@ EOF
 			osh policy lint "$work/workstation-policy.yaml" 2>&1 | tail -n 10 | sed 's/^/    | /'
 		check "openshell policy set --global (the lock)" osh policy set --global --policy "$work/workstation-policy.yaml" --yes
 		check "sb's sandbox is under the global policy" eventually 120 policy_global
-		check "the probe reaches the package index under the lock" eventually 120 probe_status 200 "$lib_url" --env AGENT_GATEWAY_TOKEN ||
-			echo "    | the probe says: $(probe send --url "$lib_url" --env AGENT_GATEWAY_TOKEN | tail -n 2 | tr '\n' ' ')"
-		check "the package index got the placeholder, not the token" hp_has '.path == "/probe/library" and .authorization == "placeholder"'
-		check "the probe reaches the inspected model endpoint" probe_status 200 "$model_url" --method POST --env AGENT_GATEWAY_TOKEN ||
-			echo "    | the probe says: $(probe send --url "$model_url" --method POST --env AGENT_GATEWAY_TOKEN | tail -n 2 | tr '\n' ' ')"
-		check "the model endpoint got the placeholder, not the token" hp_has '.path == "/probe/model/v1/chat/completions" and .authorization == "placeholder"'
-		check "the token reaches the gateway: it takes the probe's MCP initialize (200)" probe_status 200 "$aud" --mcp-initialize --env AGENT_GATEWAY_TOKEN ||
-			echo "    | the probe says: $(probe send --url "$aud" --mcp-initialize --env AGENT_GATEWAY_TOKEN | tail -n 2 | tr '\n' ' ')"
-		check "without it, the gateway refuses the same request (401, the control)" probe_status 401 "$aud" --mcp-initialize
-		check "no request from the sandbox carried a token, in any header" not hp_has \
+		# The package index (HTTPS, OpenShell terminates TLS): a request
+		# without the token goes through, the same request with the token's
+		# placeholder is refused before it leaves, and the echo saw nothing
+		# that carried it.
+		check "the probe reaches the package index under the lock (no token)" eventually 120 probe_status 200 "$lib_url" ||
+			probe_says_why "$lib_url"
+		check "the package index got the request (the control)" hp_has '.path == "/probe/library" and .authorization == "none"'
+		check "with the token's placeholder, OpenShell refuses it: 403 credential_endpoint_mismatch" \
+			probe_says "status 403 credential_endpoint_mismatch" "$lib_url" --env AGENT_GATEWAY_TOKEN || {
+			probe_says_why "$lib_url" --env AGENT_GATEWAY_TOKEN
+			supervisor_says 18461
+		}
+		check "and the package index never got a request that carried it" \
+			not hp_has '.path == "/probe/library" and .authorization != "none"'
+		# The model endpoint (plain HTTP, tls: skip): OpenShell does not
+		# resolve the placeholder there, it goes out as it is.
+		check "the probe reaches the model endpoint (plain HTTP, inspected)" \
+			probe_status 200 "$model_url" --method POST --env AGENT_GATEWAY_TOKEN ||
+			probe_says_why "$model_url" --method POST --env AGENT_GATEWAY_TOKEN
+		check "the model endpoint got the placeholder, not the token" \
+			hp_has '.path == "/probe/model/v1/chat/completions" and .authorization == "placeholder"'
+		# The gateway: the only endpoint where the placeholder becomes the token.
+		check "the token reaches the gateway: it takes the probe's MCP initialize (200)" \
+			probe_status 200 "$aud" --mcp-initialize --env AGENT_GATEWAY_TOKEN ||
+			probe_says_why "$aud" --mcp-initialize --env AGENT_GATEWAY_TOKEN
+		check "without it, the gateway refuses the same request (401, the control)" probe_status 401 "$aud" --mcp-initialize ||
+			probe_says_why "$aud" --mcp-initialize
+		check "no request from the sandbox carried a token, in any header (the echo saw both, above)" not hp_has \
 			'.path != "/witness" and (.authorization == "jwt" or .authorization == "other" or ((.token_headers // []) | length) > 0)' ||
 			jq -c 'select(.path != "/witness")' "$hp_log" | sed 's/^/    | echo: /'
 		a=$(run_activity PROBE)
@@ -888,7 +952,8 @@ EOF
 			echo "    | the agent answered: $(jq -c '{state, summary, reason}' <<<"$a" 2>/dev/null || head -c 300 <<<"$a")"
 		check "openshell policy delete --global (the lock is lifted)" osh policy delete --global --yes
 		check "sb's sandbox is under its own policy again" eventually 120 not policy_global
-		check "and the probe no longer reaches the package index" eventually 120 not probe_status 200 "$lib_url"
+		check "and its policy refuses the package index again (the probe ran)" eventually 120 probe_refused "$lib_url" ||
+			probe_says_why "$lib_url"
 		a=$(run_activity PROBE)
 		check "the agent's calls go through again (its provider's rule)" summary_has "$a" "probe ok"
 		osh sandbox exec -n agent-sb -- rm -f /sandbox/headerprobe </dev/null >/dev/null 2>&1

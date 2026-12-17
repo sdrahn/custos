@@ -99,3 +99,33 @@ func TestPolicy(t *testing.T) {
 		t.Errorf("rules %v: gateway, model, trusted_libraries, model_inspected", len(p.Policies))
 	}
 }
+
+// The profile the VM suite imports: the gateway's, under the given id, with
+// stable_placeholder.
+func TestProfile(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "sb")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "agent.yaml"), []byte(sb), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b, err := profile(dir, "custos-ws-check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		ID          string `yaml:"id"`
+		Credentials []struct {
+			Stable bool `yaml:"stable_placeholder"`
+		} `yaml:"credentials"`
+		Endpoints []endpoint `yaml:"endpoints"`
+	}
+	if err := yaml.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
+	if f.ID != "custos-ws-check" || len(f.Credentials) != 1 || !f.Credentials[0].Stable ||
+		len(f.Endpoints) != 1 || f.Endpoints[0].Host != "custos-gw.test" || f.Endpoints[0].Port != 18443 {
+		t.Errorf("profile:\n%s", b)
+	}
+}
