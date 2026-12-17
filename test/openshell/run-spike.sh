@@ -816,6 +816,85 @@ EOF
 	out=$(api /agui -N -X POST -d '{"threadId":"osh-1","messages":[{"role":"user","content":"PROBE"}]}')
 	check "the stream comes through the relay" grep -q '"type":"RUN_FINISHED"' <<<"$out"
 
+	section "A developer workstation: the gateway-wide policy lock (#390)"
+	# internal/openshell's Workstation: one policy for every sandbox of an
+	# OpenShell gateway, set under its lock (openshell policy set --global),
+	# for the coding agents of a developer workstation. Under the lock
+	# OpenShell adds no rule for the provider, so the policy names the
+	# gateway itself. The property to keep: the gateway token reaches the
+	# gateway and no other endpoint, in particular not an inspected model
+	# endpoint nor an extra inspected rest rule (a package index, as the
+	# PoC's trusted_libraries). The policy is made from sb's agent.yaml
+	# (test/vm/workstation-policy) and lets a probe (test/vm/headerprobe)
+	# reach the gateway and two echoes on this host, which record the kind
+	# of what each request's headers carried, never a value: the package
+	# index over HTTPS (the gateway's certificate, which OpenShell's proxy
+	# trusts), the model endpoint over plain HTTP. The systemd driver has
+	# no image to put the probe into: not checked there.
+	if [ "$runtime" = systemd ]; then
+		skip "the gateway-wide policy lock (the probe goes into a container sandbox)"
+	else
+		hp_log=$work/headers.jsonl
+		: >"$hp_log"
+		systemd-run --unit=osh-headerprobe /usr/libexec/custos/tests/headerprobe serve --listen-tls :18461 \
+			--cert "$work/tls/cert.pem" --key "$work/tls/key.pem" --listen :18462 --log "$hp_log" >/dev/null
+		lib_url=https://$gw_host:18461/probe/library
+		model_url=http://$gw_host:18462/probe/model/v1/chat/completions
+		hp_has() { jq -s -e "any(.[]; $1)" "$hp_log" >/dev/null 2>&1; }
+		probe() { osh sandbox exec -n agent-sb -- /sandbox/headerprobe "$@" </dev/null 2>&1; }
+		probe_status() { local want=$1; shift; probe send "$@" | tail -n1 | grep -qx "status $want"; }
+		probe_env_is() { [ "$(probe env AGENT_GATEWAY_TOKEN | tail -n1)" = "$1" ]; }
+		policy_global() { osh policy get agent-sb --full -o json 2>/dev/null | jq -e '.policy_source == "global"' >/dev/null; }
+		# The echo knows a token when it sees one: a token of the issuer,
+		# sent from the host (a file of headers: no token on a command line).
+		curl -sf -X POST -d grant_type=client_credentials -d client_id=agent-sb --data-urlencode client_secret="$(cat "$work/client-secret")" \
+			"$issuer/token" | jq -r '"Authorization: Bearer " + .access_token' >"$work/witness-header"
+		chmod 0600 "$work/witness-header"
+		witness() {
+			curl -s -o /dev/null --cacert "$work/tls/ca.pem" --resolve "$gw_host:18461:127.0.0.1" -H @"$work/witness-header" \
+				"https://$gw_host:18461/witness" && hp_has '.path == "/witness" and .authorization == "jwt"'
+		}
+		check "the echo records the issuer's token as a token (the control, from the host)" eventually 20 witness
+		rm -f "$work/witness-header"
+		mkdir -p "$work/hp" && cp /usr/libexec/custos/tests/headerprobe "$work/hp/headerprobe"
+		check "the probe goes into sb's sandbox" bash -c \
+			"openshell -g openshell sandbox upload --no-git-ignore agent-sb '$work/hp/headerprobe' /sandbox/headerprobe >/dev/null 2>&1 &&
+			openshell -g openshell sandbox exec -n agent-sb -- chmod 0755 /sandbox/headerprobe </dev/null >/dev/null 2>&1"
+		check "in the sandbox, AGENT_GATEWAY_TOKEN holds a placeholder, not the token" probe_env_is placeholder ||
+			echo "    | the probe says: $(probe env AGENT_GATEWAY_TOKEN | tail -n 3 | tr '\n' ' ')"
+		check "before the lock, the probe does not reach the package index (sb's own policy)" not probe_status 200 "$lib_url"
+		/usr/libexec/custos/tests/workstation-policy --dir /etc/custos/agents/sb --probe /sandbox/headerprobe \
+			--library "$gw_host:18461" --model "$gw_host:18462" >"$work/workstation-policy.yaml" 2>"$work/workstation-policy.err"
+		check "the workstation's policy is made from sb's agent.yaml" test -s "$work/workstation-policy.yaml" ||
+			sed 's/^/    | /' "$work/workstation-policy.err"
+		check "OpenShell's lint takes it" osh policy lint "$work/workstation-policy.yaml" ||
+			osh policy lint "$work/workstation-policy.yaml" 2>&1 | tail -n 10 | sed 's/^/    | /'
+		check "openshell policy set --global (the lock)" osh policy set --global --policy "$work/workstation-policy.yaml" --yes
+		check "sb's sandbox is under the global policy" eventually 120 policy_global
+		check "the probe reaches the package index under the lock" eventually 120 probe_status 200 "$lib_url" --env AGENT_GATEWAY_TOKEN ||
+			echo "    | the probe says: $(probe send --url "$lib_url" --env AGENT_GATEWAY_TOKEN | tail -n 2 | tr '\n' ' ')"
+		check "the package index got the placeholder, not the token" hp_has '.path == "/probe/library" and .authorization == "placeholder"'
+		check "the probe reaches the inspected model endpoint" probe_status 200 "$model_url" --method POST --env AGENT_GATEWAY_TOKEN ||
+			echo "    | the probe says: $(probe send --url "$model_url" --method POST --env AGENT_GATEWAY_TOKEN | tail -n 2 | tr '\n' ' ')"
+		check "the model endpoint got the placeholder, not the token" hp_has '.path == "/probe/model/v1/chat/completions" and .authorization == "placeholder"'
+		check "the token reaches the gateway: it takes the probe's MCP initialize (200)" probe_status 200 "$aud" --mcp-initialize --env AGENT_GATEWAY_TOKEN ||
+			echo "    | the probe says: $(probe send --url "$aud" --mcp-initialize --env AGENT_GATEWAY_TOKEN | tail -n 2 | tr '\n' ' ')"
+		check "without it, the gateway refuses the same request (401, the control)" probe_status 401 "$aud" --mcp-initialize
+		check "no request from the sandbox carried a token, in any header" not hp_has \
+			'.path != "/witness" and (.authorization == "jwt" or .authorization == "other" or ((.token_headers // []) | length) > 0)' ||
+			jq -c 'select(.path != "/witness")' "$hp_log" | sed 's/^/    | echo: /'
+		a=$(run_activity PROBE)
+		check "the agent's own calls go through under the lock (the gateway's rule, the model's)" summary_has "$a" "probe ok" ||
+			echo "    | the agent answered: $(jq -c '{state, summary, reason}' <<<"$a" 2>/dev/null || head -c 300 <<<"$a")"
+		check "openshell policy delete --global (the lock is lifted)" osh policy delete --global --yes
+		check "sb's sandbox is under its own policy again" eventually 120 not policy_global
+		check "and the probe no longer reaches the package index" eventually 120 not probe_status 200 "$lib_url"
+		a=$(run_activity PROBE)
+		check "the agent's calls go through again (its provider's rule)" summary_has "$a" "probe ok"
+		osh sandbox exec -n agent-sb -- rm -f /sandbox/headerprobe </dev/null >/dev/null 2>&1
+		systemctl stop osh-headerprobe >/dev/null 2>&1
+	fi
+
 	section "Editing the agent"
 	# A limit is in the configuration the sandbox was created with: edit
 	# recreates the sandbox (same provider and token) and the relay (§16a).
@@ -946,7 +1025,7 @@ if [ -n "$system" ]; then
 	echo "    | all denials since the start: $(grep -c 'denied' <<<"$avc")"
 	grep 'denied' <<<"$avc" | sed -E 's/^.*(avc: +denied)/\1/; s/ pid=[0-9]+//; s/ ino=[0-9]+//' | sort -u | head -n 15 | sed 's/^/    | /'
 fi
-systemctl stop osh-fakemodel osh-mcp-gateway osh-opa osh-testidp osh-dnsmasq >/dev/null 2>&1
+systemctl stop osh-fakemodel osh-mcp-gateway osh-opa osh-testidp osh-dnsmasq osh-headerprobe >/dev/null 2>&1
 restore_resolv
 if [ "$runtime" = systemd ]; then
 	rm -f /etc/pki/trust/anchors/custos-mcp-gateway-ca.pem
