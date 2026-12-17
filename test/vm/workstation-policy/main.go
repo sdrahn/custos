@@ -15,8 +15,9 @@
 // The agent's own model endpoint stays as Custos renders it.
 //
 // With --profile ID it prints instead the Workstation's provider profile
-// for the gateway, under that id, with stable_placeholder: the VM suite
-// imports it, to see that OpenShell takes the field.
+// for the gateway, under that id, with stable_placeholder, for a token set
+// from outside (without sb's gateway.oauth, which OpenShell refuses with
+// the field): the VM suite imports it, to see that OpenShell takes it.
 //
 // Usage: workstation-policy --dir /etc/custos/agents/sb --probe /sandbox/headerprobe --library HOST:PORT --model HOST:PORT
 //
@@ -108,6 +109,7 @@ func profile(dir, id string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.Refresh = nil
 	w := openshell.Workstation{Sandbox: s, GatewayRule: true, StablePlaceholder: true, ProfileID: id,
 		DisplayName: "Custos workstation check", Description: "The VM suite's check of stable_placeholder (#390)"}
 	return w.Profile()

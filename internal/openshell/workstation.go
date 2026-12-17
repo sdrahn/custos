@@ -61,7 +61,12 @@ type Workstation struct {
 	// expires). An agent passes its own environment to the commands it runs, so the
 	// commands of a long agent session fail that way. With the stable
 	// placeholder, every process keeps one placeholder, which resolves to
-	// the current token.
+	// the current token. It is for a token set from outside, as by a
+	// controller: OpenShell 0.1.11 refuses it on a token that its own
+	// gateway refreshes (Refresh, gateway.oauth; "stable_placeholder is
+	// incompatible with gateway-managed credential refresh"), whose
+	// placeholders already fall back to the current token, so Profile
+	// refuses the pair.
 	StablePlaceholder bool
 	// ProfileID, DisplayName, Description and TokenDescription replace
 	// Custos's names and texts in the gateway's provider profile (default:
@@ -198,6 +203,9 @@ func (w Workstation) Policy() ([]byte, error) {
 // Profile is the Sandbox's provider profile for the gateway, with the
 // GatewayBinaries and the names and texts of the Workstation.
 func (w Workstation) Profile() ([]byte, error) {
+	if w.StablePlaceholder && w.Refresh != nil {
+		return nil, fmt.Errorf("stable_placeholder: the token is refreshed by OpenShell's gateway (gateway.oauth), which refuses it there; it is for a token set from outside")
+	}
 	s := w.Sandbox
 	s.Binaries = w.gatewayBinaries()
 	b, err := s.Profile()

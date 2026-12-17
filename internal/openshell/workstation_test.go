@@ -148,6 +148,12 @@ func TestWorkstationProfile(t *testing.T) {
 	if err != nil || !strings.Contains(string(sb), "stable_placeholder: true") || strings.Contains(string(b), "stable_placeholder") {
 		t.Errorf("stable placeholder: %v\n%s", err, sb)
 	}
+	w = workstation()
+	w.StablePlaceholder = true
+	w.Refresh = &TokenRefresh{TokenURL: "https://idp.example/token"}
+	if _, err := w.Profile(); err == nil || !strings.Contains(err.Error(), "stable_placeholder") {
+		t.Errorf("a stable placeholder on a token OpenShell refreshes: %v", err)
+	}
 	if f.ID != "tool-gateway" || f.Category != "data" || len(f.Binaries) != 1 || f.Binaries[0] != "/usr/local/bin/envctl" ||
 		f.Credentials[0].EnvVars[0] != "MCP_GATEWAY_TOKEN" || f.Endpoints[0]["protocol"] != "mcp" {
 		t.Errorf("profile:\n%s", b)
