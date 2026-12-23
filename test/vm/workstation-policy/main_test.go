@@ -9,6 +9,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/sdrahn/custos/internal/openshell"
+	osh "github.com/sdrahn/custos/pkg/openshell"
 )
 
 // The spike's agent sb, as test/openshell/run-spike.sh writes it.
@@ -33,7 +34,7 @@ type endpoint struct {
 	Access   string `yaml:"access"`
 	TLS      string `yaml:"tls"`
 	Rules    []struct {
-		Allow openshell.Allow `yaml:"allow"`
+		Allow osh.Allow `yaml:"allow"`
 	} `yaml:"rules"`
 }
 
@@ -75,7 +76,7 @@ func TestPolicy(t *testing.T) {
 		t.Errorf("process %v: the sandbox user, as Custos's policy", p.Process)
 	}
 	both := []string{openshell.Launcher, "/sandbox/headerprobe"}
-	gw := p.Policies[openshell.GatewayKey]
+	gw := p.Policies[osh.GatewayKey]
 	if len(gw.Endpoints) != 1 || gw.Endpoints[0].Host != "custos-gw.test" || gw.Endpoints[0].Port != 18443 ||
 		gw.Endpoints[0].Protocol != "mcp" || !reflect.DeepEqual(gw.paths(), both) {
 		t.Errorf("gateway rule %+v", gw)

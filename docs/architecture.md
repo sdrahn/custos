@@ -45,11 +45,12 @@ A package imports only packages from rows above its own layer.
 | 0 | `internal/gatewayctl` | root | mcp-gateway's control API: notices to approvers, a server's instances | §7, §8 |
 | 0 | `internal/readiness` | root | promotion readiness measured from records and the gateway's audit log; the review sample; the diagnostics history | §6a, §4a |
 | 0 | `internal/testutil` | tests | a scripted model | |
+| 0 | `pkg/openshell` | public | OpenShell's sandbox policy and the gateway's provider profile from a `Sandbox` the caller fills, and a developer workstation's gateway-wide policy (`Workstation`); reads no configuration of Custos | §16a |
 | 1 | `internal/config` | both | `agent.yaml`: reading and checking | §14 |
 | 2 | `internal/governance` | agent | the plugin every agent loads: local limits, records, activities, pause, diagnosis reports, marking tool output as data | §4, §4a, §8, §10 |
 | 2 | `internal/delegate` | delegation | the `agents` MCP server's one tool | §9 |
 | 2 | `internal/knowledge` | knowledge, root | the learnings: an entry, what a proposal must hold, their files | §9a |
-| 2 | `internal/openshell` | root | an agent's configuration as OpenShell's policy, provider and arguments; the same policy and provider for another agent program, from a `Sandbox` it fills | §3a, §16a |
+| 2 | `internal/openshell` | root | an agent's configuration as OpenShell's policy, provider and arguments: its `Sandbox` (`pkg/openshell`) from `agent.yaml`, and what runs the sandbox | §3a, §16a |
 | 2 | `internal/relay` | relay | the host side of a sandboxed agent | §16a |
 | 2 | `internal/category` | root | the task categories' data: catalog, state, envelope | §6a |
 | 2 | `internal/host` | root | the system root's tools work on: files below a root, commands, clock, person, root's records | |
@@ -136,7 +137,7 @@ replacing one is a change of one package.
 | `golang.org/x/oauth2`, `github.com/golang-jwt/jwt/v5` | the client credentials grant; reading a token's claims | `internal/admin/idp` |
 | `github.com/aymanbagabas/go-udiff` | the differences `agent-admin compare` shows | `internal/admin/templates` |
 | `gorm.io/gorm`, `github.com/glebarez/sqlite` | the sessions' store (the ADK's database session service, with SQLite in Go) | `internal/launcher` |
-| `gopkg.in/yaml.v3` | configuration and gateway data | `internal/config`, `internal/category`, `internal/playbook`, `internal/openshell`, `internal/gatewayconf`, `internal/admin` and the packages on it |
+| `gopkg.in/yaml.v3` | configuration and gateway data | `internal/config`, `internal/category`, `internal/playbook`, `internal/openshell`, `pkg/openshell`, `internal/gatewayconf`, `internal/admin` and the packages on it |
 | `golang.org/x/net` | DNS messages, to resolve the gateway's name as OpenShell does (by DNS, not `/etc/hosts`) | `internal/gatewayconf` |
 | `github.com/google/uuid` | identifiers of runs and calls | `internal/agui`, `internal/openai` |
 

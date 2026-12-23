@@ -817,7 +817,7 @@ EOF
 	check "the stream comes through the relay" grep -q '"type":"RUN_FINISHED"' <<<"$out"
 
 	section "A developer workstation: the gateway-wide policy lock (#390)"
-	# internal/openshell's Workstation: one policy for every sandbox of an
+	# pkg/openshell's Workstation: one policy for every sandbox of an
 	# OpenShell gateway, set under its lock (openshell policy set --global),
 	# for the coding agents of a developer workstation. Under the lock
 	# OpenShell adds no rule for the provider, so the policy names the
