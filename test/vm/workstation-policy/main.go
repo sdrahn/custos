@@ -1,6 +1,6 @@
 // workstation-policy prints, for the OpenShell tests
 // (test/openshell/run-spike.sh), the gateway-wide policy of a developer
-// workstation (internal/openshell's Workstation, #390), made from a Custos
+// workstation (pkg/openshell's Workstation, #390), made from a Custos
 // agent's agent.yaml as Custos makes the agent's own sandbox policy, with:
 //
 //   - the gateway's endpoint as a plain rule (GatewayRule), for the
@@ -33,6 +33,7 @@ import (
 
 	"github.com/sdrahn/custos/internal/config"
 	"github.com/sdrahn/custos/internal/openshell"
+	osh "github.com/sdrahn/custos/pkg/openshell"
 )
 
 func main() {
@@ -85,14 +86,14 @@ func policy(dir, probe, library, model string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("--model: %w", err)
 	}
-	w := openshell.Workstation{
+	w := osh.Workstation{
 		Sandbox:     s,
 		GatewayRule: true,
-		Rules: []openshell.Rule{
-			{Name: "trusted-libraries", Binaries: []string{probe}, Endpoints: []openshell.RuleEndpoint{{
-				Host: lh, Port: lp, Protocol: "rest", Enforcement: "enforce", Allow: []openshell.Allow{{Method: "GET", Path: "/**"}},
+		Rules: []osh.Rule{
+			{Name: "trusted-libraries", Binaries: []string{probe}, Endpoints: []osh.RuleEndpoint{{
+				Host: lh, Port: lp, Protocol: "rest", Enforcement: "enforce", Allow: []osh.Allow{{Method: "GET", Path: "/**"}},
 			}}},
-			{Name: "model-inspected", Binaries: []string{probe}, Endpoints: []openshell.RuleEndpoint{{
+			{Name: "model-inspected", Binaries: []string{probe}, Endpoints: []osh.RuleEndpoint{{
 				Host: mh, Port: mp, Protocol: "rest", Enforcement: "enforce", Access: "full", TLS: "skip",
 			}}},
 		},
@@ -110,7 +111,7 @@ func profile(dir, id string) ([]byte, error) {
 		return nil, err
 	}
 	s.Refresh = nil
-	w := openshell.Workstation{Sandbox: s, GatewayRule: true, StablePlaceholder: true, ProfileID: id,
+	w := osh.Workstation{Sandbox: s, GatewayRule: true, StablePlaceholder: true, ProfileID: id,
 		DisplayName: "Custos workstation check", Description: "The VM suite's check of stable_placeholder (#390)"}
 	return w.Profile()
 }
