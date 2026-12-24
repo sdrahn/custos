@@ -1020,6 +1020,41 @@ EOF
 		"curl -sf --max-time 10 --unix-socket /run/agents/sb/api.sock http://agent/v1/status | jq -e '.limits.max_invocation_seconds == 301' >/dev/null" ||
 		sandbox_state
 
+	# An inspected model endpoint over plain HTTP (#422): sb's model is
+	# http://127.0.0.1:8008/v1, which OpenShell's proxy reaches as
+	# host.openshell.internal:8008. Inspected (protocol rest), the proxy
+	# must speak HTTP to it, not TLS. Then back to the uninspected model.
+	sed 's/^sandbox: {\(.*\)}$/sandbox: {\1, openshell_inspect_model: true}/' "$work/sb-edited.yaml" >"$work/sb-inspect.yaml"
+	check "agent-admin edit sb (openshell_inspect_model: true, an http:// model)" agent-admin edit sb --from "$work/sb-inspect.yaml" ||
+		sandbox_state
+	check "the model's rule is inspected (protocol: rest)" bash -c \
+		"grep -A3 'host: host.openshell.internal' /etc/custos/agents/sb/openshell-policy.yaml | grep -q 'protocol: rest'" ||
+		sed 's/^/    | policy: /' /etc/custos/agents/sb/openshell-policy.yaml
+	check "the agent answers (inspected model)" eventually 180 bash -c \
+		'curl -sf --max-time 10 --unix-socket /run/agents/sb/api.sock http://agent/v1/status >/dev/null' || sandbox_state
+	ti=$(date +%s)
+	a=$(run_activity PROBE)
+	check "the agent reaches its http:// model through the inspection (a call runs)" summary_has "$a" "probe ok" || {
+		echo "    | the agent answered: $(jq -c '{state, summary, reason}' <<<"$a" 2>/dev/null | head -c 600 || head -c 400 <<<"$a")"
+		journalctl --no-pager -o cat --since "@$ti" -u osh-fakemodel 2>&1 | tail -n 5 | cut -c1-240 | sed 's/^/    | model: /'
+		if [ "$runtime" = systemd ]; then
+			sidi=$(openshell -g openshell sandbox get agent-sb 2>/dev/null | awk '$1 == "Id:" {print $2}')
+			journalctl --no-pager -o cat --since "@$ti" -u "openshell-sandbox-supervisor@$sidi.service" 2>&1 |
+				grep -iE 'error|warn|denied|tls|8008|model' | tail -n 10 | cut -c1-240 | sed 's/^/    | supervisor: /'
+		else
+			osh logs agent-sb 2>&1 | grep -iE 'error|warn|denied|tls|8008' | tail -n 10 | cut -c1-240 | sed 's/^/    | sandbox: /'
+		fi
+	}
+	# OpenShell inspected the model's requests: it records each one, path
+	# included, which it cannot see in a connection it passes through. The
+	# sandbox was recreated by the edit, so its log starts there.
+	model_inspected() { osh logs agent-sb 2>&1 | grep -q 'chat/completions'; }
+	check "OpenShell inspected the model's requests (their path is in the sandbox's log)" eventually 30 model_inspected ||
+		osh logs agent-sb 2>&1 | grep -iE '8008|model|http' | tail -n 8 | cut -c1-240 | sed 's/^/    | sandbox: /'
+	check "agent-admin edit sb (the model uninspected again)" agent-admin edit sb --from "$work/sb-edited.yaml" || sandbox_state
+	check "and the agent answers (uninspected model)" eventually 180 bash -c \
+		'curl -sf --max-time 10 --unix-socket /run/agents/sb/api.sock http://agent/v1/status >/dev/null' || sandbox_state
+
 else
 	skip "the checks through the relay (the agent did not answer through it)"
 fi
