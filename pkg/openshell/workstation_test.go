@@ -122,6 +122,88 @@ func TestWorkstationRefusals(t *testing.T) {
 	}
 }
 
+// The gateway's other names and addresses (GatewayAliases) are the
+// gateway's too: a rule that names one, or a host-less endpoint whose
+// allowed_ips cover one, is refused. A rule whose host is another, with
+// allowed_ips that happen to cover the gateway's address, is not: its host
+// decides where it goes.
+func TestWorkstationGatewayAliases(t *testing.T) {
+	aliases := []string{"mcp-gateway.mcp-gateway", "mcp-gateway.mcp-gateway.svc", "10.43.12.7", "fd00:43::7"}
+	for _, e := range []RuleEndpoint{
+		{Host: "mcp-gateway.mcp-gateway", Port: 443, Protocol: "rest"},
+		{Host: "MCP-Gateway.MCP-Gateway.svc", Protocol: "tcp"},
+		{Host: "mcp-gateway.mcp-gateway.s?c", Ports: []int{443}, Protocol: "tcp"},
+		{Host: "10.43.12.7", Port: 443, Protocol: "tcp", TLS: "skip"},
+		{Host: "::ffff:10.43.12.7", Port: 443, Protocol: "tcp"},
+		{Host: "fd00:43:0::7", Protocol: "tcp"},
+		{Host: "10.43.*", Port: 443, Protocol: "tcp"},
+		{AllowedIPs: []string{"10.43.0.0/16"}, Port: 443, Protocol: "tcp"},
+		{AllowedIPs: []string{"10.43.12.7"}, Protocol: "tcp"},
+		{AllowedIPs: []string{"fd00:43::/64"}, Ports: []int{443}, Protocol: "tcp"},
+	} {
+		w := workstation()
+		w.GatewayAliases = aliases
+		w.Rules = append(w.Rules, Rule{Name: "around", Endpoints: []RuleEndpoint{e}, Binaries: []string{"/x"}})
+		if _, err := w.Policy(); err == nil || !strings.Contains(err.Error(), "the gateway's endpoint") {
+			t.Errorf("a rule reaching the gateway by an alias (%+v): %v", e, err)
+		}
+		// Without the aliases, Policy cannot know.
+		w.GatewayAliases = nil
+		if _, err := w.Policy(); err != nil {
+			t.Errorf("without aliases (%+v): %v", e, err)
+		}
+	}
+	// Not the gateway: another port, another address, a host whose
+	// allowed_ips cover the gateway's address (the fixture's
+	// environment-services rule, with 10.43.0.0/16).
+	for _, e := range []RuleEndpoint{
+		{Host: "10.43.12.7", Port: 5432, Protocol: "tcp"},
+		{Host: "10.43.12.8", Port: 443, Protocol: "tcp"},
+		{AllowedIPs: []string{"10.44.0.0/16"}, Port: 443, Protocol: "tcp"},
+		{AllowedIPs: []string{"10.43.0.0/16"}, Port: 5432, Protocol: "tcp"},
+	} {
+		w := workstation()
+		w.GatewayAliases = aliases
+		w.Rules = append(w.Rules, Rule{Name: "beside", Endpoints: []RuleEndpoint{e}, Binaries: []string{"/x"}})
+		if _, err := w.Policy(); err != nil {
+			t.Errorf("not the gateway (%+v): %v", e, err)
+		}
+	}
+	// An IP address as the gateway URL's host is the gateway's too.
+	w := workstation()
+	w.GatewayURL = "https://10.43.12.7/mcp"
+	w.Rules = append(w.Rules, Rule{Name: "around", Binaries: []string{"/x"},
+		Endpoints: []RuleEndpoint{{AllowedIPs: []string{"10.43.12.0/24"}, Port: 443, Protocol: "tcp"}}})
+	if _, err := w.Policy(); err == nil {
+		t.Error("allowed_ips covering the gateway URL's address")
+	}
+}
+
+// A host that is no valid pattern, and an alias that is neither a name
+// nor an address, are refused rather than let through.
+func TestWorkstationBadPatterns(t *testing.T) {
+	w := workstation()
+	w.Rules = append(w.Rules, Rule{Name: "broken", Binaries: []string{"/x"},
+		Endpoints: []RuleEndpoint{{Host: "[mcp-gateway.mcp-gateway.svc.cluster.local", Port: 443, Protocol: "tcp"}}})
+	if _, err := w.Policy(); err == nil || !strings.Contains(err.Error(), "not a valid pattern") {
+		t.Errorf("a host that is no pattern: %v", err)
+	}
+	for _, a := range []string{"", "*.mcp-gateway", "mcp-gateway:443", "https://mcp-gateway/"} {
+		w := workstation()
+		w.GatewayAliases = []string{a}
+		if _, err := w.Policy(); err == nil || !strings.Contains(err.Error(), "gateway alias") {
+			t.Errorf("alias %q: %v", a, err)
+		}
+	}
+	w = workstation()
+	w.GatewayURL = ""
+	w.GatewayRule = false
+	w.GatewayAliases = []string{"mcp-gateway"}
+	if _, err := w.Policy(); err == nil {
+		t.Error("aliases without a gateway URL")
+	}
+}
+
 // The gateway's profile: Custos's, with the gateway's programs and the
 // Workstation's id.
 func TestWorkstationProfile(t *testing.T) {
