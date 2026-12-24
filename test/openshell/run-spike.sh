@@ -1045,6 +1045,12 @@ EOF
 			osh logs agent-sb 2>&1 | grep -iE 'error|warn|denied|tls|8008' | tail -n 10 | cut -c1-240 | sed 's/^/    | sandbox: /'
 		fi
 	}
+	# OpenShell inspected the model's requests: it records each one, path
+	# included, which it cannot see in a connection it passes through. The
+	# sandbox was recreated by the edit, so its log starts there.
+	model_inspected() { osh logs agent-sb 2>&1 | grep -q 'chat/completions'; }
+	check "OpenShell inspected the model's requests (their path is in the sandbox's log)" eventually 30 model_inspected ||
+		osh logs agent-sb 2>&1 | grep -iE '8008|model|http' | tail -n 8 | cut -c1-240 | sed 's/^/    | sandbox: /'
 	check "agent-admin edit sb (the model uninspected again)" agent-admin edit sb --from "$work/sb-edited.yaml" || sandbox_state
 	check "and the agent answers (uninspected model)" eventually 180 bash -c \
 		'curl -sf --max-time 10 --unix-socket /run/agents/sb/api.sock http://agent/v1/status >/dev/null' || sandbox_state
