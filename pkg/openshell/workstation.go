@@ -8,6 +8,7 @@ package openshell
 
 import (
 	"fmt"
+	"net/netip"
 	"path"
 	"strings"
 
@@ -44,10 +45,24 @@ type Workstation struct {
 	// a package index, the services of the agent's environment, the
 	// editor's schemas. A rule's key in the policy is its name with "-"
 	// replaced by "_"; a key that the Sandbox already uses is refused, and
-	// so is a rule that names the gateway's endpoint (its host, or a glob
-	// that matches it, with its port or no port): only the gateway's rule
-	// names it, with the MCP inspection.
+	// so is a rule that reaches the gateway: only the gateway's rule
+	// names it, with the MCP inspection. A rule reaches the gateway when an
+	// endpoint names the gateway's host or one of its GatewayAliases (the
+	// same name in any case, the same address, or a glob that matches
+	// one), or has no host and allowed_ips that cover one of their
+	// addresses; with the gateway's port, or no port at all.
 	Rules []Rule
+	// GatewayAliases are the other names and addresses the sandbox can
+	// reach the gateway by, besides the host of GatewayURL: the short
+	// names of its Kubernetes Service (mcp-gateway.mcp-gateway,
+	// mcp-gateway.mcp-gateway.svc), its ClusterIP. A host name or an IP
+	// address each. Policy looks at names only, and resolves nothing: a
+	// name that is not here and resolves to the gateway (a CNAME, a
+	// Service of type ExternalName) is not seen, so a rule naming it
+	// reaches the gateway past the MCP inspection. The token does not go
+	// there: OpenShell resolves its placeholder for the gateway's endpoint
+	// only (GatewayRule).
+	GatewayAliases []string
 	// StablePlaceholder asks OpenShell to keep the placeholder of the
 	// gateway token when the token is replaced (stable_placeholder in the
 	// profile's credential). Without it, `openshell provider update` gives
@@ -175,14 +190,31 @@ func (w Workstation) Policy() ([]byte, error) {
 			return nil, err
 		}
 	}
+	var gwHosts []string
+	if gw.host != "" {
+		gwHosts = append([]string{gw.host}, w.GatewayAliases...)
+		for _, a := range w.GatewayAliases {
+			if a == "" || strings.ContainsAny(a, "*?[]/: ") && !isAddr(a) {
+				return nil, fmt.Errorf("gateway alias %q: a host name or an IP address", a)
+			}
+		}
+	} else if len(w.GatewayAliases) > 0 {
+		return nil, fmt.Errorf("gateway aliases without a gateway URL")
+	}
 	for _, r := range w.Rules {
 		if r.Name == "" || len(r.Endpoints) == 0 || len(r.Binaries) == 0 {
 			return nil, fmt.Errorf("rule %q: a rule needs a name, endpoints and binaries", r.Name)
 		}
 		for _, e := range r.Endpoints {
-			if gw.host != "" && e.names(gw.host, gw.port) {
-				return nil, fmt.Errorf("rule %q: %s names the gateway's endpoint %s:%d, which only the gateway's rule names (GatewayRule)",
-					r.Name, e.Host, gw.host, gw.port)
+			for _, h := range gwHosts {
+				hit, err := e.reaches(h, gw.port)
+				if err != nil {
+					return nil, fmt.Errorf("rule %q: %w", r.Name, err)
+				}
+				if hit {
+					return nil, fmt.Errorf("rule %q: %s reaches the gateway's endpoint %s:%d, which only the gateway's rule names (GatewayRule)",
+						r.Name, e.what(), h, gw.port)
+				}
 			}
 		}
 		if err := add(strings.ReplaceAll(r.Name, "-", "_"), r.doc()); err != nil {
@@ -254,15 +286,57 @@ func (w Workstation) mcp() map[string]any {
 	return map[string]any{"allow_all_known_mcp_methods": true, "versions": orDefault(w.MCPVersions, MCPVersions)}
 }
 
-// names tells whether the endpoint covers host:port: the same host, or a
-// glob of OpenShell's that matches it ("*" here also matches dots, which
-// refuses more than OpenShell would let through), and the port, or no
-// port at all.
-func (e RuleEndpoint) names(host string, port int) bool {
+// reaches tells whether the endpoint covers host:port, where host is a
+// name or an address of the gateway: the same host in any case, the same
+// address, or a glob of OpenShell's that matches it ("*" here also
+// matches dots, which refuses more than OpenShell would let through); an
+// endpoint without a host, when its allowed_ips cover the address. And
+// the port, or no port at all. A glob that is not one is an error.
+func (e RuleEndpoint) reaches(host string, port int) (bool, error) {
+	if e.Host == "" {
+		if !e.allows(host) {
+			return false, nil
+		}
+		return e.onPort(port), nil
+	}
 	h, want := strings.ToLower(e.Host), strings.ToLower(host)
-	if ok, _ := path.Match(h, want); !ok && h != want {
+	ok, err := path.Match(h, want)
+	if err != nil {
+		return false, fmt.Errorf("host %q: not a valid pattern", e.Host)
+	}
+	if !ok && h != want && !sameAddr(h, want) {
+		return false, nil
+	}
+	return e.onPort(port), nil
+}
+
+// allows tells whether the endpoint's allowed_ips cover the address
+// host; a name is covered by none.
+func (e RuleEndpoint) allows(host string) bool {
+	a, err := netip.ParseAddr(host)
+	if err != nil {
 		return false
 	}
+	for _, s := range e.AllowedIPs {
+		if p, err := netip.ParsePrefix(s); err == nil && p.Contains(a.Unmap()) {
+			return true
+		}
+		if b, err := netip.ParseAddr(s); err == nil && b.Unmap() == a.Unmap() {
+			return true
+		}
+	}
+	return false
+}
+
+// what is the endpoint as an error names it.
+func (e RuleEndpoint) what() string {
+	if e.Host == "" {
+		return "allowed_ips " + strings.Join(e.AllowedIPs, ",")
+	}
+	return e.Host
+}
+
+func (e RuleEndpoint) onPort(port int) bool {
 	if e.Port == 0 && len(e.Ports) == 0 {
 		return true
 	}
@@ -275,6 +349,19 @@ func (e RuleEndpoint) names(host string, port int) bool {
 		}
 	}
 	return false
+}
+
+func isAddr(s string) bool {
+	_, err := netip.ParseAddr(s)
+	return err == nil
+}
+
+// sameAddr tells whether a and b are one IP address, written in two ways
+// (::ffff:10.0.0.1 and 10.0.0.1, or IPv6 in two forms).
+func sameAddr(a, b string) bool {
+	x, err1 := netip.ParseAddr(a)
+	y, err2 := netip.ParseAddr(b)
+	return err1 == nil && err2 == nil && x.Unmap() == y.Unmap()
 }
 
 func (r Rule) doc() ruleDoc {
