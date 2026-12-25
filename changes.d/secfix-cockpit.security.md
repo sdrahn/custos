@@ -37,3 +37,7 @@
   than 256 KiB is shown as plain text, quotes and lists nest 20 deep,
   and a code span, link, bold or emphasis is at most 1000 characters.
   Before, a response could freeze the page or fail to render.
+- Cockpit says "never (no window)" for a promoted category whose
+  envelope has no window, where it said "always" or "at any time": the
+  gateway's policy lets such a category act only with an approval, and
+  `agent-admin promote` refuses the envelope.
