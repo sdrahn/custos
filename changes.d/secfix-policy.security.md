@@ -26,3 +26,7 @@
 - The calls of a promoted category's permission that names a server
   without a tool are offered to the gateway's approvers for review, as
   the others are. Before, they got no review item.
+- The gateway's policy takes `paused` in an agent's data as a pause
+  whatever its value, unless it is `false`. `agent-admin pause` writes
+  `true`; a value written by hand, such as `"true"`, was no pause
+  before.
