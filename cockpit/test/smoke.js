@@ -371,7 +371,7 @@ const cockpit_path = u => (new URL(u).hash.replace(/^#\/?/, "").split("/")[0]);
     await page.fill("#envelope-windows .from", "01:00");
     await page.fill("#envelope-rate-calls", "5");
     await page.click("#envelope-windows .envelope-window button:text-is('Remove')");
-    check((await page.textContent("#envelope-always")).includes("at any time"), "without a window, the form says the category acts at any time");
+    check((await page.textContent("#envelope-always")).includes("never acts without asking"), "without a window, the form says the category never acts without asking");
     await page.click("#envelope-add-window");
     await page.click("#envelope-windows .envelope-window button:text-is('weekdays')");
     await page.fill("#envelope-windows .from", "01:00");

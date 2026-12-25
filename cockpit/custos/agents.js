@@ -555,7 +555,7 @@ function categoriesSection(a, data) {
                     ? el("div", { class: "muted demoted-auto" }, "demoted automatically " + when(c.demoted_by.slice("custos-demote ".length)) +
                          " (see the Approvals tab)")
                     : null),
-            el("td", { class: "muted" }, bounded ? [windowsText(c) || "always", rateText(c)].filter(Boolean).join("; ") : "–"),
+            el("td", { class: "muted" }, bounded ? [windowsText(c) || "never (no window)", rateText(c)].filter(Boolean).join("; ") : "–"),
             cells[n].ready, cells[n].over, cells[n].inc, cells[n].props,
             el("td", null, el("span", { class: "actions" }, promote, demote)),
         ));
