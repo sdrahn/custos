@@ -65,7 +65,11 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
 # Not the gateway's control socket, not the other agents' sockets:
-# delegation goes through the gateway (§9). SELinux enforces both too.
+# delegation goes through the gateway (§9). The mask of the control
+# socket is defence in depth: it covers the socket that is there when
+# the agent starts, not one the gateway makes anew when it restarts.
+# The boundary is the socket's mode and group, and SELinux (agent_t
+# may not connect to it).
 InaccessiblePaths=-/run/mcp-gateway/control.sock
 # The agent gets its own socket from systemd as a file descriptor.
 TemporaryFileSystem=/run/agents:ro
