@@ -73,7 +73,7 @@ func reportHypotheses(a *admin.Admin, name, activity string) (map[string]bool, e
 	if read == nil {
 		read = host.JournalctlJSON
 	}
-	out, err := read("AGENT_NAME="+name, "AGENT_EVENT="+journal.DiagnosisReport, "AGENT_INVOCATION="+activity)
+	out, err := read(readiness.AgentMatches(name, "AGENT_EVENT="+journal.DiagnosisReport, "AGENT_INVOCATION="+activity)...)
 	if err != nil {
 		return nil, fmt.Errorf("reading agent %s's journal: %w", name, err)
 	}

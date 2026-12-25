@@ -12,15 +12,18 @@ package knowledge
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -138,13 +141,62 @@ func NewID() string {
 	return "k-" + hex.EncodeToString(b)
 }
 
+// invisible are the characters, besides the control and format ones,
+// that show as nothing or as a blank and are no white space: Unicode's
+// Default_Ignorable_Code_Point (DerivedCoreProperties.txt: variation
+// selectors, fillers, the combining grapheme joiner, tag characters and
+// what is reserved for more of them), and the Braille blank. Go's
+// unicode package has no table of the property.
+var invisible = &unicode.RangeTable{
+	LatinOffset: 1,
+	R16: []unicode.Range16{
+		{0x00AD, 0x00AD, 1}, // soft hyphen
+		{0x034F, 0x034F, 1}, // combining grapheme joiner
+		{0x061C, 0x061C, 1}, // Arabic letter mark
+		{0x115F, 0x1160, 1}, // Hangul fillers
+		{0x17B4, 0x17B5, 1}, // Khmer inherent vowels
+		{0x180B, 0x180F, 1}, // Mongolian variation selectors, vowel separator
+		{0x200B, 0x200F, 1}, // zero-width characters, directional marks
+		{0x202A, 0x202E, 1}, // bidirectional embeddings and overrides
+		{0x2060, 0x206F, 1}, // word joiner, invisible operators, isolates
+		{0x2800, 0x2800, 1}, // Braille blank (not of the property; shows as a space)
+		{0x3164, 0x3164, 1}, // Hangul filler
+		{0xFE00, 0xFE0F, 1}, // variation selectors
+		{0xFEFF, 0xFEFF, 1}, // zero-width no-break space
+		{0xFFA0, 0xFFA0, 1}, // halfwidth Hangul filler
+		{0xFFF0, 0xFFF8, 1}, // reserved
+	},
+	R32: []unicode.Range32{
+		{0x1BCA0, 0x1BCA3, 1}, // shorthand format controls
+		{0x1D173, 0x1D17A, 1}, // musical format controls
+		{0xE0000, 0xE0FFF, 1}, // tags, variation selectors supplement, reserved
+	},
+}
+
+// assigned are the characters of any general category but the private
+// use ones and the surrogates.
+var assigned = []*unicode.RangeTable{unicode.L, unicode.M, unicode.N, unicode.P, unicode.S, unicode.Z, unicode.Cc, unicode.Cf}
+
+// unseen says whether r is a character a person who reads the text does
+// not see, or cannot tell from a space, though a program does: a format
+// character (Cf), one of invisible, a line or paragraph separator (Zl,
+// Zp), or a code point without a character (private use, a surrogate,
+// unassigned in the Unicode version of this Go). Combining marks that
+// languages write with are none of these.
+func unseen(r rune) bool {
+	return unicode.Is(unicode.Cf, r) || unicode.Is(invisible, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) ||
+		!unicode.In(r, assigned...)
+}
+
 // Check is what a proposal must hold, before its sources are looked up:
 // a text of at most MaxText bytes on one subject, what it applies to,
 // and the activities it rests on. The text has no control characters but
-// the newline, and no format characters (unicode.Cf: bidirectional
-// overrides and isolates, zero-width characters): those would make it
-// read differently to the person who approves it than to the agents
-// that find it, and hide a copied quote from Copies.
+// the newline, and no characters a reader does not see (unseen: format
+// characters such as bidirectional overrides and zero-width characters,
+// variation selectors, fillers, tag characters, code points without a
+// character): those would make it read differently to the person who
+// approves it than to the agents that find it, and hide a copied quote
+// from Copies.
 func Check(text string, to AppliesTo, sources []Source) error {
 	t := strings.TrimSpace(text)
 	switch {
@@ -158,6 +210,10 @@ func Check(text string, to AppliesTo, sources []Source) error {
 		return errors.New("text: has control characters")
 	case strings.ContainsFunc(t, func(r rune) bool { return unicode.Is(unicode.Cf, r) }):
 		return errors.New("text: has format characters (bidirectional or zero-width), which read differently than they look")
+	}
+	if i := strings.IndexFunc(t, unseen); i >= 0 {
+		r, _ := utf8.DecodeRuneInString(t[i:])
+		return fmt.Errorf("text: has a character that does not show (U+%04X: a variation selector, as after an emoji, a filler, a tag or an unassigned one), which reads differently than it looks", r)
 	}
 	if len(to.Units)+len(to.Playbooks) == 0 {
 		return errors.New("applies_to: name the units or playbooks the learning is about")
@@ -205,8 +261,8 @@ func Check(text string, to AppliesTo, sources []Source) error {
 const QuoteMin = 20
 
 // Copies says whether text has one of the quotes (compared with runs of
-// white space as one space, ignoring case and format characters, which
-// show as nothing): an entry says what was
+// white space as one space, ignoring case and the characters that do not
+// show, unseen): an entry says what was
 // learnt in its own words, never as tool output, which an injection
 // would ride on.
 func Copies(text string, quotes []string) (string, bool) {
@@ -221,7 +277,7 @@ func Copies(text string, quotes []string) (string, bool) {
 
 func fold(s string) string {
 	s = strings.Map(func(r rune) rune {
-		if unicode.Is(unicode.Cf, r) {
+		if unseen(r) {
 			return -1
 		}
 		return r
@@ -234,17 +290,53 @@ type Store struct{ Dir string }
 
 func (s Store) path(id string) string { return filepath.Join(s.Dir, id+".json") }
 
+// MaxFile is the most an entry's file may have, in bytes: far more than
+// an entry Check let through needs (its text, sixteen names, ten sources
+// with their feedback).
+const MaxFile = 256 << 10
+
+// read is the content of the entry's file, read as what the directory's
+// owner cannot turn against the reader: root reads here too, and the
+// directory is the server's account's. A link is not followed, and what
+// is no regular file (a FIFO or a device, which would never end) or has
+// more than MaxFile is refused (security review before 1.0, I9).
+func (s Store) read(id string) ([]byte, error) {
+	f, err := os.OpenFile(s.path(id), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, errors.New("its file is a link")
+		}
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, errors.New("its file is no regular file")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, MaxFile+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > MaxFile {
+		return nil, fmt.Errorf("its file has more than %d KiB", MaxFile>>10)
+	}
+	return b, nil
+}
+
 // Get is the entry id; os.ErrNotExist when there is none.
 func (s Store) Get(id string) (Entry, error) {
 	if !ValidID(id) {
 		return Entry{}, fmt.Errorf("%q is not a learning's id", id)
 	}
-	b, err := os.ReadFile(s.path(id))
+	b, err := s.read(id)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return Entry{}, fmt.Errorf("no learning %s: %w", id, os.ErrNotExist)
 		}
-		return Entry{}, err
+		return Entry{}, fmt.Errorf("learning %s: %w", id, err)
 	}
 	var e Entry
 	if err := json.Unmarshal(b, &e); err != nil || e.ID != id {
@@ -253,16 +345,19 @@ func (s Store) Get(id string) (Entry, error) {
 	return e, nil
 }
 
-// List is every entry, oldest first. A directory not there is none.
-func (s Store) List() ([]Entry, error) {
+// List is every entry, oldest first, and why each entry that cannot be
+// read was left out (Get's errors, which name it): one file that is no
+// entry does not hide the others. A directory not there is none.
+func (s Store) List() ([]Entry, []error, error) {
 	ds, err := os.ReadDir(s.Dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var out []Entry
+	var bad []error
 	for _, d := range ds {
 		id, ok := strings.CutSuffix(d.Name(), ".json")
 		if !ok || !ValidID(id) {
@@ -270,12 +365,28 @@ func (s Store) List() ([]Entry, error) {
 		}
 		e, err := s.Get(id)
 		if err != nil {
-			return nil, err
+			bad = append(bad, err)
+			continue
 		}
 		out = append(out, e)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Proposed.Before(out[j].Proposed) })
-	return out, nil
+	return out, bad, nil
+}
+
+// Digest is the SHA-256, in hex, of what the entry says: its text, what
+// it applies to and its sources, as JSON in this order
+// ({"text":…,"applies_to":…,"sources":…}, as this package writes them).
+// A decision names it, so that it is a decision on this text and on no
+// other that was put in its file since (security review before 1.0, R7).
+func (e Entry) Digest() string {
+	b, _ := json.Marshal(struct {
+		Text      string    `json:"text"`
+		AppliesTo AppliesTo `json:"applies_to"`
+		Sources   []Source  `json:"sources"`
+	}{e.Text, e.AppliesTo, e.Sources})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 // Put writes the entry, replacing it at once (a new file renamed over

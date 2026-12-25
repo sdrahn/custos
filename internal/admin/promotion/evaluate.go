@@ -102,7 +102,7 @@ func Evaluate(a *admin.Admin) ([]Demotion, error) {
 		now := a.Now()
 		recs, gw, err := journalRecords(a, name, now.Add(-OverrideWindow))
 		if err != nil {
-			errs = append(errs, err.Error())
+			errs = append(errs, fmt.Sprintf("agent %s: not evaluated: %v", name, err))
 			continue
 		}
 		for _, c := range cats {

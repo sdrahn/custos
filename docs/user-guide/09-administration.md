@@ -34,7 +34,7 @@ person behind `sudo` (`SUDO_USER`), else `USER`.
 | `agent-admin owners NAME [RULE…]` | who may approve its calls besides the servers' approvers ([chapter 7](07-approvals.md#who-may-decide)) |
 | `agent-admin permissions NAME < list.yaml` | replace its permissions |
 | `agent-admin categories` | the task categories, as JSON (no root needed) |
-| `agent-admin review NAME [CATEGORY]`, `agent-admin review NAME CATEGORY ACTIVITY CALL ok\|incident [--reason TEXT]` | the actions of promoted categories to review, and a verdict ([chapter 6](06-permissions-and-modes.md#review)) |
+| `agent-admin review NAME [CATEGORY]`, `agent-admin review NAME CATEGORY ACTIVITY CALL ok\|incident [--reason TEXT] [--decision ID]` | the actions of promoted categories to review, and a verdict ([chapter 6](06-permissions-and-modes.md#review)) |
 | `agent-admin evaluate` | the demotion evaluator, as `custos-demote.timer` runs it ([chapter 6](06-permissions-and-modes.md#auto-demote)) |
 | `agent-admin readiness NAME [CATEGORY]` | whether a category is ready to promote, as JSON ([chapter 6](06-permissions-and-modes.md#readiness)) |
 | `agent-admin promote NAME CATEGORY --envelope FILE [--despite-readiness --reason TEXT]` | let a category act without approval within its windows ([chapter 6](06-permissions-and-modes.md#promote)) |
@@ -704,6 +704,13 @@ agent-admin knowledge approve k-3f2a9c0d1e4b5a67
 agent-admin knowledge reject k-3f2a9c0d1e4b5a67 --reason "it quotes the log in other words"
 agent-admin knowledge expire k-3f2a9c0d1e4b5a67 --reason "nginx was replaced"
 ```
+
+`show` and `list` give each learning's `digest`, of its text, what it
+applies to and its sources. `approve --digest HEX` approves only what
+you were shown: if the learning's file holds something else by then, it
+is refused, and the record of your decision names the digest. A
+learning with characters that do not show (zero-width ones, variation
+selectors, fillers) is not approved either.
 
 Cockpit's Learnings tab ([chapter 8](08-cockpit.md#learnings)) does the
 same, with the activities each learning rests on linked to their

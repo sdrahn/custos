@@ -7,11 +7,11 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -86,19 +86,54 @@ func bridge(ctx context.Context, name, command string) {
 	// so that a restart neither repeats records nor loses the gap.
 	since := time.Now()
 	for ctx.Err() == nil {
-		cmd := logCommand(ctx, command, since)
-		// Its complaints (no container, a runtime error) go to the unit's journal.
-		cmd.Stderr = os.Stderr
-		out, err := cmd.StdoutPipe()
-		if err == nil && cmd.Start() == nil {
-			relay.Bridge(bufio.NewReader(out), name, log)
-			since = time.Now()
-			cmd.Wait()
-		}
+		since = stream(ctx, name, command, since, log, os.Stderr)
 		select {
 		case <-ctx.Done():
 		case <-time.After(5 * time.Second):
 		}
+	}
+}
+
+// stream runs the log command once, from since, and writes the agent's
+// records to the journal until its output ends. It returns where the
+// next run starts: when this one's output ended, or since again if the
+// command did not start.
+func stream(ctx context.Context, name, command string, since time.Time, log journal.Logger, note io.Writer) time.Time {
+	cmd := logCommand(ctx, command, since)
+	// Its complaints (no container, a runtime error) go to the unit's journal.
+	cmd.Stderr = note
+	out, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		return since
+	}
+	pump(out, name, log, note)
+	since = time.Now()
+	cmd.Wait()
+	return since
+}
+
+// pump writes the records of one run of the log command to the journal,
+// to the end of its output, and says in the unit's journal (note) what
+// it passed over or why it stopped. It closes out when it returns: were
+// the stream to end early with the command still writing, the command
+// would block on a full pipe for good, the relay waiting for it, and no
+// record of the agent would reach the journal again while the unit
+// looked well (security review before 1.0, I3). With out closed its next
+// write ends it, and bridge starts it again from where this run stopped.
+func pump(out io.ReadCloser, name string, log journal.Logger, note io.Writer) {
+	defer out.Close()
+	long := 0
+	n, err := relay.BridgeSkipping(out, name, log, func(size int) {
+		if long == 0 {
+			fmt.Fprintf(note, "agent-openshell-relay: agent %s: a line of %d bytes in its output is no record (more than %d): passed over\n", name, size, relay.MaxLine)
+		}
+		long++
+	})
+	if long > 1 {
+		fmt.Fprintf(note, "agent-openshell-relay: agent %s: %d lines of more than %d bytes passed over\n", name, long, relay.MaxLine)
+	}
+	if err != nil {
+		fmt.Fprintf(note, "agent-openshell-relay: agent %s: reading its output stopped after %d records: %v; starting again\n", name, n, err)
 	}
 }
 

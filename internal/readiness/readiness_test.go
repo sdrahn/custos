@@ -165,9 +165,9 @@ not json
 		return string(o)
 	}
 	gw := strings.Join([]string{
-		msg(map[string]any{"msg": "mcp", "event": "mcp-approval", "id": "a-1", "ok": true, "by": "alice", "principal": "agent-pp", "server": "zypp", "target": "patch"}),
-		msg(map[string]any{"msg": "mcp", "event": "mcp-approval", "id": "a-2", "ok": false, "by": "bob", "principal": "agent-pp"}),
-		msg(map[string]any{"msg": "mcp", "event": "mcp-approval", "id": "a-3", "ok": true, "by": "bob", "principal": "agent-other"}),
+		msg(map[string]any{"audit": true, "msg": "mcp", "event": "mcp-approval", "id": "a-1", "ok": true, "by": "alice", "principal": "agent-pp", "server": "zypp", "target": "patch"}),
+		msg(map[string]any{"audit": true, "msg": "mcp", "event": "mcp-approval", "id": "a-2", "ok": false, "by": "bob", "principal": "agent-pp"}),
+		msg(map[string]any{"audit": true, "msg": "mcp", "event": "mcp-approval", "id": "a-3", "ok": true, "by": "bob", "principal": "agent-other"}),
 		msg(map[string]any{"msg": "mcp", "event": "mcp-grant-revoke", "id": "g-1", "ok": true, "principal": "agent-pp"}),
 		`{"MESSAGE":"time=… level=INFO msg=\"session started\""}`,
 	}, "\n")
@@ -246,19 +246,19 @@ func TestPendingSample(t *testing.T) {
 	}
 	// Below the sample size: every unreviewed one, older weeks left out.
 	acts := append([]Action{{Activity: "e-last-month", Call: "c1", At: now.Add(-10 * 24 * time.Hour)}}, mk(5)...)
-	p := Pending(acts, map[string]Review{"e-01 c1": {Verdict: VerdictOK}}, now)
+	p := Pending(acts, map[string]Review{"e-01 c1": {Verdict: VerdictOK, At: now}}, now)
 	if len(p) != 4 || p[0].Activity != "e-00" {
 		t.Errorf("below the sample size: %+v", p)
 	}
 	// Above it: the newest unreviewed ones, up to 20 reviews in the week.
 	acts = mk(50)
-	p = Pending(acts, map[string]Review{"e-00 c1": {}, "e-01 c1": {}, "e-02 c1": {}}, now)
+	p = Pending(acts, map[string]Review{"e-00 c1": {At: now}, "e-01 c1": {At: now}, "e-02 c1": {At: now}}, now)
 	if len(p) != 17 || p[len(p)-1].Activity != "e-49" || p[0].Activity != "e-33" {
 		t.Errorf("above the sample size: %d, %s…%s", len(p), p[0].Activity, p[len(p)-1].Activity)
 	}
 	reviewed := map[string]Review{}
 	for i := 0; i < 20; i++ {
-		reviewed[fmt.Sprintf("e-%02d c1", i)] = Review{}
+		reviewed[fmt.Sprintf("e-%02d c1", i)] = Review{At: now}
 	}
 	if p = Pending(acts, reviewed, now); len(p) != 0 {
 		t.Errorf("a week with its 20 reviews: %d pending", len(p))
@@ -531,9 +531,13 @@ func TestAutonomousActionsFromTheGateway(t *testing.T) {
 	if strings.Join(got, " ") != "e-1/d-1/ok/aa e-2/d-2/error/ /d-3/ok/ e-9//ok/" {
 		t.Fatalf("%v", got)
 	}
+	// Only e-9 is the agent's word alone.
+	if !acts[3].AgentOnly || acts[0].AgentOnly || acts[1].AgentOnly || acts[2].AgentOnly {
+		t.Errorf("agent only: %+v", acts)
+	}
 	// Reviewed: root's by activity and call, the gateway's by decision id.
 	reviews := ReviewMap("patch-errata", Now(perms), nil, []Review{{Item: "r-1", Tool: "zypp__patch", Decision: "d-3", Verdict: "ok"}})
-	reviews["e-1 c1"] = Review{Verdict: "ok"}
+	reviews["e-1 c1"] = Review{Verdict: "ok", At: t0.Add(4 * time.Hour)}
 	var open []string
 	for _, a := range Pending(acts, reviews, t0.Add(24*time.Hour)) {
 		open = append(open, a.Activity+a.Decision)
@@ -621,5 +625,137 @@ func TestPermissionsAtTheCallsTime(t *testing.T) {
 	// Before the first change read: what it changed from.
 	if got := h.At(t0); len(got) != 1 || got[0]["category"] != "config-lifecycle" {
 		t.Errorf("at t0: %v", got)
+	}
+}
+
+// An approval decision is the gateway's audit record ("audit": true), as
+// its results, reviews and rate caps are: another line of its log with
+// the same words is none (security review before 1.0, I5).
+func TestDecisionsNeedTheAuditMark(t *testing.T) {
+	line := func(m map[string]any) string {
+		b, _ := json.Marshal(m)
+		o, _ := json.Marshal(map[string]string{"MESSAGE": string(b), "__REALTIME_TIMESTAMP": "1762000002000000"})
+		return string(o)
+	}
+	gw := strings.Join([]string{
+		line(map[string]any{"audit": true, "event": "mcp-approval", "id": "a-1", "ok": false, "by": "alice", "principal": "agent-pp", "server": "zypp", "target": "patch"}),
+		line(map[string]any{"event": "mcp-approval", "id": "a-1", "ok": true, "by": "nobody", "principal": "agent-pp", "server": "zypp", "target": "patch"}),
+		line(map[string]any{"audit": false, "event": "mcp-approval", "id": "a-2", "ok": true, "by": "nobody", "principal": "agent-pp"}),
+	}, "\n")
+	d := ParseDecisions([]byte(gw), "agent-pp")
+	if len(d) != 1 || d["a-1"].OK || d["a-1"].By != "alice" {
+		t.Errorf("%+v", d)
+	}
+}
+
+// rootReview is root's category.review record of a call, as agent-admin
+// review writes it.
+func (l *log) rootReview(at time.Time, inv, decision, verdict string, f map[string]string) {
+	m := map[string]string{"CATEGORY": "patch-errata", "INVOCATION": inv, "CALL_ID": "c1", "VERDICT": verdict, "BY": "alice", "DECISION_ID": decision}
+	for k, v := range f {
+		m[k] = v
+	}
+	l.rec(at, "category.review", m)
+}
+
+// An agent that sends the progress token of a reviewed call again does
+// not get the new call reviewed with it: a verdict is for the call with
+// the gateway's decision id (security review before 1.0, I2).
+func TestAReusedTokenIsNotReviewed(t *testing.T) {
+	now := t0.Add(24 * time.Hour)
+	results := []Result{
+		{Tool: "zypp__patch", Outcome: "ok", DecisionID: "d-1", Invocation: "e-1", CallID: "c1", At: t0.Add(time.Hour)},
+		{Tool: "zypp__patch", Outcome: "ok", DecisionID: "d-2", Invocation: "e-1", CallID: "c1", At: t0.Add(3 * time.Hour)}, // the token again
+	}
+	pending := func(l *log) string {
+		acts := AutonomousActions("patch-errata", Now(perms), l.recs, results, t0)
+		var got []string
+		for _, a := range Pending(acts, ReviewMap("patch-errata", Now(perms), l.recs, nil), now) {
+			got = append(got, a.Decision)
+		}
+		return strings.Join(got, " ")
+	}
+	var l log
+	l.rootReview(t0.Add(2*time.Hour), "e-1", "d-1", VerdictOK, nil)
+	if got := pending(&l); got != "d-2" {
+		t.Errorf("after the review of d-1, pending: %q", got)
+	}
+	// A record without a decision id (an older one): for the call that
+	// had run when the verdict was given, not for a later one.
+	var old log
+	old.rootReview(t0.Add(2*time.Hour), "e-1", "", VerdictOK, nil)
+	if got := pending(&old); got != "d-2" {
+		t.Errorf("after an older review, pending: %q", got)
+	}
+	// Two calls under one token, both run before the verdict: it is for
+	// the last one.
+	old = log{}
+	old.rootReview(t0.Add(4*time.Hour), "e-1", "", VerdictOK, nil)
+	if got := pending(&old); got != "d-1" {
+		t.Errorf("an older review after both, pending: %q", got)
+	}
+	// Each call has its verdict: an "ok" for the second does not replace
+	// the incident found in the first.
+	l = log{}
+	l.rootReview(t0.Add(4*time.Hour), "e-1", "d-1", VerdictIncident, map[string]string{"REASON": "the wrong host"})
+	l.rootReview(t0.Add(5*time.Hour), "e-1", "d-2", VerdictOK, nil)
+	if m := Measure("patch-errata", Now(perms), l.recs, Audit{Results: results}, Defaults, now); m.Reviewed != 2 || m.ReviewOverrides != 1 {
+		t.Errorf("reviewed %d, overrides %d; want 2, 1", m.Reviewed, m.ReviewOverrides)
+	}
+	if got := pending(&l); got != "" {
+		t.Errorf("both reviewed, pending: %q", got)
+	}
+}
+
+// Actions only the agent recorded take no place of a call the gateway
+// let through in the week's sample, and an "ok" on one is no review in
+// the measures (security review before 1.0, I2 and R2).
+func TestAgentOnlyActionsDoNotDilute(t *testing.T) {
+	now := t0.Add(24 * time.Hour)
+	var l log
+	// One call the gateway let through, then 30 the agent says it made.
+	results := []Result{{Tool: "zypp__patch", Outcome: "ok", DecisionID: "d-real", Invocation: "e-real", CallID: "c1", At: t0.Add(time.Hour)}}
+	for i := 0; i < 30; i++ {
+		l.auto(t0.Add(2*time.Hour+time.Duration(i)*time.Minute), fmt.Sprintf("x-%02d", i), "zypp__patch", "ok")
+	}
+	acts := AutonomousActions("patch-errata", Now(perms), l.recs, results, t0)
+	p := Pending(acts, ReviewMap("patch-errata", Now(perms), l.recs, nil), now)
+	if len(p) != 1+SampleSize || p[0].Decision != "d-real" || p[0].AgentOnly || !p[1].AgentOnly || p[len(p)-1].Activity != "x-29" {
+		t.Fatalf("the sample: %d, first %+v", len(p), p[0])
+	}
+	// Every one of the agent's reviewed "ok": the gateway's is still to
+	// review, and the measures have no review.
+	for i := 0; i < 30; i++ {
+		l.rootReview(t0.Add(4*time.Hour), fmt.Sprintf("x-%02d", i), "", VerdictOK, map[string]string{"RECORDED_BY": RecordedByAgent})
+	}
+	p = Pending(acts, ReviewMap("patch-errata", Now(perms), l.recs, nil), now)
+	if len(p) != 1 || p[0].Decision != "d-real" {
+		t.Errorf("after the agent's actions were reviewed: %+v", p)
+	}
+	if m := Measure("patch-errata", Now(perms), l.recs, Audit{Results: results}, Defaults, now); m.Reviewed != 0 || m.ReviewOverrides != 0 {
+		t.Errorf("reviews of the agent's own actions counted: %+v", m)
+	}
+	// More calls of the gateway's than the sample has: the agent's
+	// reviewed actions are none of the week's 20 reviews.
+	for i := 0; i < 24; i++ {
+		results = append(results, Result{Tool: "zypp__patch", Outcome: "ok", DecisionID: fmt.Sprintf("d-%02d", i), At: t0.Add(5*time.Hour + time.Duration(i)*time.Minute)})
+	}
+	acts = AutonomousActions("patch-errata", Now(perms), l.recs, results, t0)
+	p = Pending(acts, ReviewMap("patch-errata", Now(perms), l.recs, nil), now)
+	if len(p) != SampleSize || p[0].Decision != "d-04" || p[len(p)-1].Decision != "d-23" {
+		t.Errorf("a week of 25 calls: %d pending, %s…%s", len(p), p[0].Decision, p[len(p)-1].Decision)
+	}
+	// An incident a person found in one of the agent's actions counts.
+	l.rootReview(t0.Add(6*time.Hour), "x-00", "", VerdictIncident, map[string]string{"RECORDED_BY": RecordedByAgent, "REASON": "it says it patched"})
+	if m := Measure("patch-errata", Now(perms), l.recs, Audit{Results: results}, Defaults, now); m.Reviewed != 1 || m.ReviewOverrides != 1 {
+		t.Errorf("an incident in an agent's action: %+v", m)
+	}
+	// A verdict on an action only the agent recorded is none for a call
+	// the gateway lets through under the same ids later.
+	late := append(results, Result{Tool: "zypp__patch", Outcome: "ok", DecisionID: "d-late", Invocation: "x-01", CallID: "c1", At: t0.Add(8 * time.Hour)})
+	acts = AutonomousActions("patch-errata", Now(perms), l.recs, late, t0)
+	p = Pending(acts, ReviewMap("patch-errata", Now(perms), l.recs, nil), now)
+	if len(p) == 0 || p[len(p)-1].Decision != "d-late" {
+		t.Errorf("a later call under a reviewed action's ids is not pending: %+v", p)
 	}
 }

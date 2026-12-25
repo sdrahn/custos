@@ -31,47 +31,86 @@ type Action struct {
 	Args     string    `json:"args_sha256,omitempty"`
 	// Decision is the gateway's decision id of the call, when the gateway
 	// recorded it (mcp-result): the gateway's review of it has the same.
+	// It is what names the action: the activity and call are the agent's.
 	Decision string `json:"decision_id,omitempty"`
+	// AgentOnly: only the agent recorded the action (its tool.result);
+	// the gateway has no record of such a call.
+	AgentOnly bool `json:"agent_only,omitempty"`
 }
 
-// key is the action's key in a reviews map (ReviewMap): its activity
-// and call, or the gateway's decision id when the call named no activity.
-func (a Action) key() string {
-	if a.Activity != "" {
-		return a.Activity + " " + a.Call
+// The keys of a reviews map (ReviewMap). A verdict on a call the gateway
+// recorded is under the gateway's decision id, which the agent does not
+// choose. The activity and call are the agent's own (its progress token,
+// its records), so a verdict under them is for one action only: one that
+// only the agent recorded (agentKey), or, from a record without a
+// decision id (one written before the gateway's ids were recorded, or
+// of a gateway that gives none), the last action under those ids when
+// the verdict was given (Covered).
+func decisionKey(id string) string          { return "decision " + id }
+func agentKey(activity, call string) string { return "agent " + activity + " " + call }
+func (rv Review) key() string {
+	switch {
+	case rv.Decision != "":
+		return decisionKey(rv.Decision)
+	case rv.AgentOnly:
+		return agentKey(rv.Activity, rv.Call)
 	}
-	return "decision " + a.Decision
+	return rv.Activity + " " + rv.Call
 }
 
-// ReviewMap is the reviews by action: root's by activity and call
-// (Reviews), and the gateway's approvers' by the decision id of the call
-// they reviewed (R4).
+// ReviewMap is the reviews by action (Reviews), and the gateway's
+// approvers' by the decision id of the call they reviewed (R4).
 func ReviewMap(category string, perms History, recs []Record, gateway []Review) map[string]Review {
 	out := Reviews(category, recs)
 	for _, rv := range gateway {
 		if rv.Decision != "" && perms.InCategory(category, rv.Tool, rv.At) {
-			out["decision "+rv.Decision] = rv
+			out[decisionKey(rv.Decision)] = rv
 		}
 	}
 	return out
 }
 
-// Reviewed reports whether the action has a verdict in the map: root's,
-// or the gateway's approvers' on the same call.
-func Reviewed(a Action, reviews map[string]Review) bool {
-	if _, ok := reviews[a.key()]; ok {
-		return true
+// Covered says for each action whether it has a verdict in the map:
+// root's, or the gateway's approvers' on the same call.
+//
+// A call the gateway recorded is reviewed by its decision id. An agent
+// that sends the progress token of a reviewed call again gets no verdict
+// for the new call that way: a verdict under an activity and call alone
+// covers the last action under them that ran before it was given, and no
+// later one (security review before 1.0, I2).
+func Covered(actions []Action, reviews map[string]Review) []bool {
+	out := make([]bool, len(actions))
+	last := map[string]int{} // activity and call → the last action before the verdict
+	for i, a := range actions {
+		if _, ok := reviews[decisionKey(a.Decision)]; ok && a.Decision != "" {
+			out[i] = true
+		}
+		if a.Activity == "" {
+			continue
+		}
+		if rv, ok := reviews[agentKey(a.Activity, a.Call)]; ok && a.AgentOnly && !a.At.After(rv.At) {
+			out[i] = true
+		}
+		k := a.Activity + " " + a.Call
+		if rv, ok := reviews[k]; ok && !a.At.After(rv.At) {
+			if j, ok := last[k]; !ok || !a.At.Before(actions[j].At) {
+				last[k] = i
+			}
+		}
 	}
-	_, ok := reviews["decision "+a.Decision]
-	return ok && a.Decision != ""
+	for _, i := range last {
+		out[i] = true
+	}
+	return out
 }
 
 // AutonomousActions are the category's calls since then that ran without
 // an approval or a grant, oldest first: as the gateway recorded them
 // (mcp-result, R2), each with its decision id, the activity and call
 // from the progress token the agent sent; then those only the agent
-// recorded (Autonomous). An agent can add actions to review this way,
-// never hide one the gateway let through.
+// recorded (Autonomous), marked AgentOnly. The agent's records add
+// actions to review; they take none the gateway let through out of the
+// list, and Pending keeps them from pushing one out of the sample.
 func AutonomousActions(category string, perms History, recs []Record, results []Result, since time.Time) []Action {
 	args := map[string]string{}
 	for _, r := range recs {
@@ -102,6 +141,7 @@ func AutonomousActions(category string, perms History, recs []Record, results []
 	}
 	for _, a := range Autonomous(category, perms, recs, since) {
 		if !seen[a.Activity+" "+a.Call] {
+			a.AgentOnly = true
 			out = append(out, a)
 		}
 	}
@@ -118,13 +158,20 @@ type Review struct {
 	// Item, Tool and Decision: a review the gateway recorded (mcp-review),
 	// with the decision id of the reviewed call.
 	Item, Tool, Decision string
+	// AgentOnly: root's verdict on an action only the agent recorded
+	// (AGENT_RECORDED_BY=agent).
+	AgentOnly bool
 }
 
-// AllReviews are the category's reviews: root's (Reviews) and the
-// gateway's approvers' of calls of the category.
+// AllReviews are the category's reviews that count in its measures:
+// root's (Reviews) and the gateway's approvers' of calls of the category.
 //
 // A call reviewed by both (root's review names the gateway's decision id
-// of the call) is one review: the later verdict.
+// of the call) is one review: the later verdict. An "ok" on an action
+// only the agent recorded is none: the agent could write any number of
+// harmless actions to be found in order, and lower its override rate
+// with them (security review before 1.0, R2). An incident found there
+// counts as any other.
 func AllReviews(category string, perms History, recs []Record, gateway []Review) []Review {
 	var out []Review
 	byDecision := map[string]int{} // decision id → index in out
@@ -141,6 +188,9 @@ func AllReviews(category string, perms History, recs []Record, gateway []Review)
 		out = append(out, rv)
 	}
 	for _, rv := range Reviews(category, recs) {
+		if rv.AgentOnly && rv.Verdict != VerdictIncident {
+			continue
+		}
 		add(rv)
 	}
 	for _, rv := range gateway {
@@ -222,52 +272,76 @@ func ByAgent(r Record, name string) bool {
 	return false
 }
 
-// Reviews are the category's review records, by activity and call; a
-// later verdict on the same action replaces an earlier one. Only root's
-// records count (ByRoot): a review an agent wrote itself is none.
+// Reviews are the category's review records, by action (the gateway's
+// decision id of the reviewed call where the record has one, else its
+// activity and call); a later verdict on the same action replaces an
+// earlier one. Only root's records count (ByRoot): a review an agent
+// wrote itself is none.
 func Reviews(category string, recs []Record) map[string]Review {
 	out := map[string]Review{}
 	for _, r := range recs {
 		if r["AGENT_EVENT"] != "category.review" || r["AGENT_CATEGORY"] != category || !ByRoot(r) {
 			continue
 		}
-		k := r["AGENT_INVOCATION"] + " " + r["AGENT_CALL_ID"]
-		if prev, ok := out[k]; ok && At(r).Before(prev.At) {
+		rv := Review{Activity: r["AGENT_INVOCATION"], Call: r["AGENT_CALL_ID"], Verdict: r["AGENT_VERDICT"],
+			By: r["AGENT_BY"], Reason: r["AGENT_REASON"], At: At(r), Decision: r["AGENT_DECISION_ID"],
+			AgentOnly: r["AGENT_RECORDED_BY"] == RecordedByAgent}
+		k := rv.key()
+		if prev, ok := out[k]; ok && rv.At.Before(prev.At) {
 			continue
 		}
-		out[k] = Review{Activity: r["AGENT_INVOCATION"], Call: r["AGENT_CALL_ID"], Verdict: r["AGENT_VERDICT"],
-			By: r["AGENT_BY"], Reason: r["AGENT_REASON"], At: At(r), Decision: r["AGENT_DECISION_ID"]}
+		out[k] = rv
 	}
 	return out
 }
 
+// RecordedByAgent is AGENT_RECORDED_BY in a category.review of an action
+// only the agent recorded (§10).
+const RecordedByAgent = "agent"
+
 // Pending is the sample still to review among the actions of the last
-// week: all of them while the week has at most SampleSize, else the
-// newest unreviewed ones up to SampleSize reviews in the week.
+// week. Of the calls the gateway recorded: all of them while the week
+// has at most SampleSize, else the newest unreviewed ones up to
+// SampleSize reviews in the week. Actions only the agent recorded come
+// on top of those, the newest unreviewed ones up to SampleSize: however
+// many an agent writes, they take no place of a call the gateway let
+// through, and a verdict on one is none of the week's reviews (security
+// review before 1.0, I2). Oldest first.
 func Pending(actions []Action, reviews map[string]Review, now time.Time) []Action {
 	week := now.Add(-7 * 24 * time.Hour)
-	var recent, open []Action
-	done := 0
-	for _, a := range actions {
-		if a.At.Before(week) {
-			continue
-		}
-		recent = append(recent, a)
-		if Reviewed(a, reviews) {
+	covered := Covered(actions, reviews)
+	var open, agents []Action
+	recent, done := 0, 0
+	for i, a := range actions {
+		switch {
+		case a.At.Before(week):
+		case a.AgentOnly:
+			if !covered[i] {
+				agents = append(agents, a)
+			}
+		case covered[i]:
+			recent++
 			done++
-		} else {
+		default:
+			recent++
 			open = append(open, a)
 		}
 	}
-	if len(recent) <= SampleSize {
-		return open
+	if recent > SampleSize {
+		open = newest(open, SampleSize-done)
 	}
-	n := SampleSize - done
+	out := append(open, newest(agents, SampleSize)...)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].At.Before(out[j].At) })
+	return out
+}
+
+// newest are the last n of the actions (oldest first), none for n below 1.
+func newest(actions []Action, n int) []Action {
 	if n <= 0 {
 		return nil
 	}
-	if n > len(open) {
-		n = len(open)
+	if n > len(actions) {
+		n = len(actions)
 	}
-	return open[len(open)-n:]
+	return actions[len(actions)-n:]
 }

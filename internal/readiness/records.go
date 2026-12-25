@@ -76,12 +76,15 @@ type gatewayRecord struct {
 // ParseDecisions reads the gateway's journal (journalctl -o json -u
 // mcp-gateway.service) for one principal's mcp-approval records: its
 // MESSAGE is a JSON line of the gateway's log, with event, id, ok, by.
-// The outcome of an approved call comes from its mcp-result.
+// Only the gateway's audit records count ("audit": true), as for its
+// other records: not a line of its log that only has the words (security
+// review before 1.0, I5). The outcome of an approved call comes from its
+// mcp-result.
 func ParseDecisions(b []byte, principal string) map[string]Decision {
 	out := map[string]Decision{}
 	for _, r := range ParseRecords(b) {
 		var msg gatewayRecord
-		if json.Unmarshal([]byte(r["MESSAGE"]), &msg) != nil || msg.Event != "mcp-approval" || msg.ID == "" || msg.Principal != principal {
+		if json.Unmarshal([]byte(r["MESSAGE"]), &msg) != nil || !msg.Audit || msg.Event != "mcp-approval" || msg.ID == "" || msg.Principal != principal {
 			continue
 		}
 		d := Decision{OK: msg.OK, By: msg.By, At: At(r)}

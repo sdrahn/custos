@@ -113,7 +113,14 @@ func journalRecords(a *admin.Admin, name string, since time.Time) ([]readiness.R
 			return host.JournalctlJSON(append([]string{"--since", at}, args...)...)
 		}
 	}
-	agentLog, err := read("AGENT_NAME="+name, "AGENT_CONTRACT=1")
+	// The agent's own records and root's about it, asked for by journald's
+	// trusted fields (what ByAgent and ByRoot accept below): a query by
+	// AGENT_NAME would also read whatever a local user wrote under the
+	// name, and enough of that stops the evaluator (security review
+	// before 1.0, R3).
+	agentLog, err := read(readiness.Either(
+		readiness.AgentMatches(name, "AGENT_CONTRACT=1"),
+		readiness.RootMatches("AGENT_NAME="+name, "AGENT_CONTRACT=1"))...)
 	if err != nil {
 		return nil, readiness.Audit{}, fmt.Errorf("reading agent %s's journal: %w", name, err)
 	}

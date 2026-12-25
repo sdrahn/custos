@@ -529,10 +529,19 @@ that ran without an approval: those the gateway let through without an
 approval or a grant (its `mcp-result`, with the decision id; the
 activity and call from the agent's progress token, for correlation),
 and any more the agent recorded (`tool.result` without an approval id,
-and no `approval.pending` for the call). The agent can add actions to
-review, never hide one. Of a week's actions all are
+and no `approval.pending` for the call), marked as the agent's alone
+(`agent_only`). The agent can add actions to review, never hide one: a
+call the gateway recorded **is** its decision id, which the agent does
+not choose, and a verdict is for that call. An agent that sends the
+progress token of a reviewed call again gets a new action to review; a
+verdict recorded without a decision id (before the gateway's ids were
+recorded) is for the last call under its activity and call that had run
+when it was given. Of a week's actions the gateway recorded, all are
 offered while there are at most 20, otherwise the newest unreviewed ones
-up to 20 reviews in the week. A verdict is `ok`, or `incident`: the
+up to 20 reviews in the week. The actions only the agent recorded come
+on top, the newest 20 unreviewed: they take no place in the sample, and
+an `ok` on one is no review of the week nor in the measures below
+(an `incident` found in one counts). A verdict is `ok`, or `incident`: the
 action should not have run, which needs a reason. It is recorded as
 `category.review` (§10); a later verdict on the same action replaces
 an earlier one. Only verdicts root recorded count (§10, trusted
@@ -1033,7 +1042,18 @@ and its audit log records every call.
 **No tool approves.** A person approves, rejects or expires a learning
 with `agent-admin knowledge` (§17; in Cockpit, #388), recorded as that
 person (`knowledge.decided`, `knowledge.expired`, §10), as feedback on a
-report is (§4a).
+report is (§4a). A decision is on what the learning says: its **digest**
+is the SHA-256, in hex, of its `text`, `applies_to` and `sources` as the
+JSON object `{"text":…,"applies_to":…,"sources":…}` (as the store writes
+them). `agent-admin knowledge` shows it with each learning (`digest`),
+`approve --digest HEX` approves only a learning that still has it, and
+the record of the decision names it (`AGENT_KNOWLEDGE_SHA256`). An
+approval also checks the entry as `propose` does (the fields below), so
+that nothing is approved that `propose` would not have stored.
+
+The store's files are the server's account's, and `agent-admin` reads
+them as root: both read an entry only from a regular file of at most
+256 KiB, following no link, and leave out, by name, what is none.
 
 An entry:
 
@@ -1048,7 +1068,7 @@ An entry:
 
 | Field | Values |
 |---|---|
-| `text` | what was learnt, at most 2 KiB, without control characters (but the newline) or format characters (Unicode `Cf`: bidirectional controls, zero-width characters), and no copied quotes: it may not hold a quote (20 characters or more, white space, case and format characters aside) of its sources' reports' evidence |
+| `text` | what was learnt, at most 2 KiB, without control characters (but the newline) and without characters that do not show: format characters (Unicode `Cf`: bidirectional controls, zero-width characters), the other default-ignorable code points (`Default_Ignorable_Code_Point`: variation selectors, fillers, the combining grapheme joiner, tag characters), the Braille blank, line and paragraph separators (`Zl`, `Zp`), and private-use, surrogate and unassigned code points. No copied quotes: it may not hold a quote (20 characters or more, white space, case and the characters that do not show aside) of its sources' reports' evidence |
 | `applies_to` | `units` (systemd unit names) and `playbooks` (§14c); at least one, at most 16 in all |
 | `sources` | the activities it rests on (1 to 10), each with the ids of its report's evidence it rests on, and the feedback the server found on it |
 | `state` | `proposed`, `approved`, `rejected`, `expired`. An approval holds for 90 days (`expires`): after that the learning is `expired`, unless a person approved it again |
@@ -1168,7 +1188,13 @@ the knowledge server's `outcomes` and `propose`, §9a) takes it only when journa
 gives it the agent's unit, `_SYSTEMD_UNIT=agent@<name>.service`, or, for
 an OpenShell agent, its relay's, `_SYSTEMD_UNIT=agent-openshell@<name>.service`
 with `_UID=0`, as well as `SYSLOG_IDENTIFIER=agent-<name>` and
-`AGENT_NAME=<name>`: those two any local process may write.
+`AGENT_NAME=<name>`: those two any local process may write. Such a
+reader also asks the journal by the trusted fields (the unit, or
+`_UID=0`; the knowledge server's `outcomes` by the agents' units' slice,
+`_SYSTEMD_SLICE=system-agent.slice`), so that records a local user wrote
+under an agent's name are not read at all, and one read of the journal
+ends after 2 minutes or 256 MiB with an error: a journal someone filled
+stops no evaluation of the other agents (§17 `evaluate`).
 
 
 | Field | Value |
@@ -1179,7 +1205,8 @@ with `_UID=0`, as well as `SYSLOG_IDENTIFIER=agent-<name>` and
 | `AGENT_BY` | the person, or `custos-demote` for an automatic demotion |
 | `AGENT_VERDICT` | `category.review`: `ok` or `incident` |
 | `AGENT_INVOCATION`, `AGENT_CALL_ID`, `AGENT_TOOL` | `category.review`: the reviewed action |
-| `AGENT_DECISION_ID` | `category.review`: the gateway's decision id of the reviewed call, when the gateway recorded it; a call reviewed by root and on the gateway counts once, with the later verdict |
+| `AGENT_DECISION_ID` | `category.review`: the gateway's decision id of the reviewed call, when the gateway recorded it: the verdict is for that call (§6a); a call reviewed by root and on the gateway counts once, with the later verdict |
+| `AGENT_RECORDED_BY` | `category.review`: `agent`, when only the agent recorded the reviewed action (§6a); absent otherwise |
 | `AGENT_PERMISSIONS_FROM`, `AGENT_PERMISSIONS_TO` | `permissions.changed`: the agent's permissions (§6) before and after, as JSON |
 | `AGENT_REASON` | the reason given, or the trigger (`override rate 7.1 % above 5.0 % since …`, `rollback tool_error: …`, `rollback health_check_failed: …`) |
 | `AGENT_ENVELOPE_SHA256` | SHA-256 of the envelope's JSON with sorted keys |
@@ -1244,6 +1271,7 @@ proposing agent as `AGENT_NAME`; `agent-admin knowledge` writes
 | `AGENT_KNOWLEDGE` | the learning's id |
 | `AGENT_SOURCES` | `knowledge.proposed`: its sources, as `<agent>/<activity> …` |
 | `AGENT_DECISION` | `knowledge.decided`: `approved` or `rejected` |
+| `AGENT_KNOWLEDGE_SHA256` | `knowledge.decided`: the digest of what the learning said when it was decided on (§9a) |
 | `AGENT_BY`, `AGENT_REASON` | `knowledge.decided`, `knowledge.expired`: the person, and why, if given |
 
 | `AGENT_EVENT` | `MESSAGE_ID` |
@@ -1865,9 +1893,9 @@ standard error:
 | `seal --rekey [--accept NAME…]` | a new key for the seal (a lost or changed one, §6b): signs again, with it, the categories' state, the agents' data and the issuers that verify against the seal so far, and what `--accept` names (`_enablement`, an agent, `_http`); nothing changes when anything else does not verify. Records `gateway.data` (`AGENT_DATA=_seal`) |
 | `issuers [--add ISSUER…] [--remove ISSUER…]` | the token issuers trusted for agents over HTTPS (`_http.yaml`, §6, §16a), one per line; `--add` (an `https://` URL, as the tokens' `iss`) and `--remove` change them first, signed on a host whose seal covers agent data, and wait for the gateway's OPA |
 | `feedback NAME ACTIVITY [--hypothesis ID=confirmed\|rejected\|unsure…] [--plan useful\|not_useful] [--executed] [--comment TEXT]` | feedback on an activity's report (§4a), recorded as `diagnosis.feedback` with the person |
-| `knowledge [list] [--state proposed\|approved\|rejected\|expired]` | the learnings (§9a) as JSON, oldest first, each with its state now (an approval past `expires` is `expired`) |
-| `knowledge show ID` | one learning as JSON |
-| `knowledge approve ID [--reason TEXT]` | lets agents find a proposed learning, or one approved before or expired, for 90 days from now; recorded as `knowledge.decided` with the person |
+| `knowledge [list] [--state proposed\|approved\|rejected\|expired]` | the learnings (§9a) as JSON, oldest first, each with its state now (an approval past `expires` is `expired`) and its `digest`. A file of the store that is no entry is named on standard error and left out |
+| `knowledge show ID` | one learning as JSON, with its `digest` |
+| `knowledge approve ID [--reason TEXT] [--digest HEX]` | lets agents find a proposed learning, or one approved before or expired, for 90 days from now; recorded as `knowledge.decided` with the person and the digest. With `--digest`, refuses a learning whose digest is another by now (it changed since it was shown). Refuses an entry `propose` would not have stored (§9a) |
 | `knowledge reject ID --reason TEXT` | keeps a learning from agents for good; recorded as `knowledge.decided` |
 | `knowledge expire ID [--reason TEXT]` | takes an approval back; recorded as `knowledge.expired` |
 | `playbooks` | the playbooks (§14c), as JSON: `{"<playbook>": {"title", "description", "needs"?, "steps": [{"tool", "why", "optional"?}], "look_for", "file", "error"?}}`, where `error` says why a file cannot be used. Needs no root |
@@ -1879,8 +1907,8 @@ standard error:
 | `show [NAME…]` | the gateway data (§6) of the named agents, or of all, and the emergency stop (§8), as JSON: `{"agents": {"<name>": {"mode", "paused", "paused_by"?, "permissions", "categories"?}}, "control": {"stopped", "by"?, "at"?}, "enablement"?: {"state", "enabled", "changed_by", "record", "tampered"?}, "agents_sealed", "issuers_tampered"?, "seal_tampered"?}`, where `categories` is §6a's entries and `enablement` §6b's state (absent: every category), with `tampered` saying why it does not match its record; each agent may have `tampered` too, and `agents_sealed`, `issuers_tampered` and `seal_tampered` are the seal of the agents' data (§6b). Needs no root: the files are readable by everyone; without access to the journal there is no tamper check |
 | `categories` | the catalog (§6a), as JSON: `{"<category>": {"title", "description"?}}`. Needs no root |
 | `promote NAME CATEGORY --envelope FILE [--despite-readiness --reason TEXT]`, `demote NAME CATEGORY [--reason TEXT]` | a category's promotion with its envelope (`FILE` `-` is stdin), and its demotion (§6a). They write `categories.<category>` in the gateway data and a promotion record (§10), and return once the gateway has loaded the change, as `mode` does. `promote` refuses a category that is not ready, naming what is not met, unless it is given `--despite-readiness` with a reason; its record's `AGENT_READINESS` is the category's measures |
-| `evaluate` | the demotion evaluator (§6a), which `custos-demote.service` runs: demotes every bounded category whose override rate or rollback conditions say so, printing one line per demotion, and posts a notice of each to the gateway's approvers (mcp-gateway's `POST /v1/notices` on its control socket, as root: about `agent-<name>`, for the servers of the category's permissions, severity `warning`), printing how that went. A notice the gateway refuses leaves the demotion as it is. An agent whose journal it cannot read is reported, and the others are still evaluated |
-| `review NAME [CATEGORY…]`, `review NAME CATEGORY ACTIVITY CALL ok\|incident [--reason TEXT]` | the review (§6a). Without a verdict: per category promoted since (bounded, or demoted after a promotion) the week's autonomous actions still to review, as JSON: `{"agent", "categories": {"<category>": {"mode", "actions", "reviewed", "pending": [{"activity", "call", "tool", "outcome", "at", "args_sha256"?, "decision_id"?}]}}}`. With one: records `category.review` (the person behind `sudo` as `AGENT_BY`) for an action that ran without an approval in the last week; `incident` needs a reason and demotes a bounded category. Reads the journal: root or `systemd-journal`; a verdict needs root |
+| `evaluate` | the demotion evaluator (§6a), which `custos-demote.service` runs: demotes every bounded category whose override rate or rollback conditions say so, printing one line per demotion, and posts a notice of each to the gateway's approvers (mcp-gateway's `POST /v1/notices` on its control socket, as root: about `agent-<name>`, for the servers of the category's permissions, severity `warning`), printing how that went. A notice the gateway refuses leaves the demotion as it is. An agent whose journal it cannot read (a read of the journal ends after 2 minutes or 256 MiB, §10) is reported as not evaluated, the others are still evaluated, and the exit status is not 0 |
+| `review NAME [CATEGORY…]`, `review NAME CATEGORY ACTIVITY CALL ok\|incident [--reason TEXT] [--decision ID]` | the review (§6a). Without a verdict: per category promoted since (bounded, or demoted after a promotion) the week's autonomous actions still to review, as JSON: `{"agent", "categories": {"<category>": {"mode", "actions", "reviewed", "agent_only", "pending": [{"activity", "call", "tool", "outcome", "at", "args_sha256"?, "decision_id"?, "agent_only"?}]}}}`, where `agent_only` counts, and marks, the actions only the agent recorded. With one: records `category.review` (the person behind `sudo` as `AGENT_BY`) for an action that ran without an approval in the last week; `incident` needs a reason and demotes a bounded category. Where several calls ran under one activity and call (the agent's to name), the verdict is for the one still to review, or `--decision ID` says which, by the gateway's decision id. Reads the journal: root or `systemd-journal`; a verdict needs root |
 | `readiness NAME [CATEGORY…]` | the readiness of the agent's categories (those its permissions name), or of the given ones, as JSON: `{"agent", "thresholds": {"observation_days", "proposals", "override_rate", "incident_rate", "window_days"}, "categories": {"<category>": {"proposals", "approved", "declined", "cancelled", "reviewed", "review_overrides", "overrides", "override_rate", "incidents", "incident_rate", "tools", "distinct_calls", "observed_days", "first_proposal"?, "ready", "unmet"?}}, "diagnostics": {"reports", "hypotheses", "quotes", "verified_quotes", "with_feedback", "confirmed", "rejected", "unsure", "plans_useful", "plans_not_useful", "plans_executed", "confirmed_rate"}, "diagnostics_apply"}` (§6a; `diagnostics` §6b; `diagnostics_apply`: they count in the readiness, the host started diagnostics-only). Reads the agent's journal and mcp-gateway's, so it needs root or the `systemd-journal` group |
 
 ## 17a. `custos-setup` (draft, O16)
