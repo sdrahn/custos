@@ -250,11 +250,19 @@ test_read_only_as_a_string_is_not_read_only if {
 		with data.mcp.rbac.bindings as {"users": {}, "groups": {}}
 }
 
-# paused counts only as the boolean, as agent-admin pause writes it: as
-# a string it is no pause. (On a host whose seal covers agent data, data
-# edited by hand is denied everything anyway.)
-test_paused_as_a_string_is_no_pause if {
-	a := {"patch-pilot": object.union(agents("supervised")["patch-pilot"], {"paused": "true"})}
+# agent-admin pause writes paused as a boolean. Any other value that is
+# not false (data edited by hand) is a pause too: it fails closed.
+test_paused_as_another_value_is_a_pause if {
+	every v in ["true", "false", 1, null] {
+		a := {"patch-pilot": object.union(agents("supervised")["patch-pilot"], {"paused": v})}
+		authz.decision.effect == "deny" with input as call(pp, "zypp", "list_updates", {})
+			with data.mcp.agents as a
+			with data.mcp.rbac.bindings as {"users": {}, "groups": {}}
+	}
+}
+
+test_paused_false_is_no_pause if {
+	a := {"patch-pilot": object.union(agents("supervised")["patch-pilot"], {"paused": false})}
 	authz.decision.effect == "allow" with input as call(pp, "zypp", "list_updates", {})
 		with data.mcp.agents as a
 		with data.mcp.rbac.bindings as {"users": {}, "groups": {}}

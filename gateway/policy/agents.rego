@@ -362,11 +362,12 @@ agent_denials contains sprintf("the mode %v of task category %s is unknown", [c.
 }
 
 # Pause and emergency stop. Discovery keeps the tools listed, so the
-# agent's tool list survives a pause.
+# agent's tool list survives a pause. agent-admin writes paused as true
+# or false; any other value (data edited by hand) is a pause, not none.
 agent_denials contains "the agent is paused (agent-admin resume)" if {
 	agent_principal
 	not input.discovery
-	agent_data.paused == true
+	object.get(agent_data, "paused", false) != false
 }
 
 # The agent's data does not match the seal: everything is denied, as on
