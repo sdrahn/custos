@@ -320,12 +320,10 @@ func create(a *admin.Admin, name, tmpl, from string, b Backend, link *Link) erro
 			return err
 		}
 	}
-	d, err := a.ReadGateway(name)
-	if err != nil {
-		return err
-	}
-	d.Mode, d.Permissions = t.Mode, perms
-	if err := a.WriteGateway(name, d, false); err != nil {
+	if err := a.UpdateGateway(name, func(d *admin.GatewayData) (bool, error) {
+		d.Mode, d.Permissions = t.Mode, perms
+		return false, nil
+	}); err != nil {
 		return fmt.Errorf("agent %s was created, but setting the template's permissions failed (agent-admin permissions %s < %s): %w",
 			name, name, filepath.Join(t.Dir, "permissions.yaml"), err)
 	}

@@ -12,9 +12,18 @@ check "agent-admin show, as nobody, reports the emergency stop" json_ok "$(as_no
 for u in agent@t1.socket agent@t1.service agent@t2.socket agent@t2.service agent-schedule@t1_check.timer; do
 	check "$u is stopped" not systemctl is-active -q "$u"
 done
+# The stop holds for a start, too (after a reboot, an enabled socket or
+# timer): the units ask for the flag first (ExecCondition=).
+check "agent-admin stopped: the stop is set (exit status 1)" not agent-admin stopped
+systemctl start agent@t1.service >/dev/null 2>&1
+check "after stop-all, systemctl start agent@t1.service does not run the agent" not systemctl is-active -q agent@t1.service
 systemctl start agent@t1.socket
 check "an agent started by hand is still denied by the gateway" not runs_with t1 PROBE 'probe ok'
+check "and its service did not start for the connection" not systemctl is-active -q agent@t1.service
 check "agent-admin release-all" agent-admin release-all
+check "agent-admin stopped: not set any more (exit status 0)" agent-admin stopped
+check "after release-all, systemctl start agent@t1.service runs the agent" bash -c \
+	'systemctl start agent@t1.service && systemctl is-active -q agent@t1.service'
 # Root's records of both: readiness counts an approved call whose
 # activity the stop ended as an incident (O11).
 for e in agents.stopped agents.released; do

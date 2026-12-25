@@ -101,4 +101,14 @@ agent-admin create tf --from "$work/tf.yaml" >/dev/null
 systemctl start agent@tf.service
 check "a model elsewhere: agent-admin fence allows its address for the start" eventually 20 bash -c \
 	"systemctl show -p IPAddressAllow --value agent@tf.service | grep -qw '192.0.2.10'"
+# The next start sets the list anew: the earlier start's address goes.
+sed -i 's/192\.0\.2\.10/192.0.2.20/' "$work/tf.yaml"
+agent-admin edit tf --from "$work/tf.yaml" >/dev/null
+systemctl restart agent@tf.service
+check "another model endpoint: the next start allows its address, and no longer the earlier one" eventually 20 bash -c \
+	"a=\$(systemctl show -p IPAddressAllow --value agent@tf.service); grep -qw '192.0.2.20' <<<\"\$a\" && ! grep -qw '192.0.2.10' <<<\"\$a\""
 agent-admin delete tf >/dev/null 2>&1
+check "agent-admin edit refuses a name that has no agent, and makes none" bash -c \
+	"! agent-admin edit tf --from '$work/tf.yaml' 2>/dev/null && [ ! -e /etc/custos/agents/tf ]"
+check "agent-admin create refuses the name clients (agent-clients is the supervisors' group)" bash -c \
+	"sed 's/^name: tf/name: clients/' '$work/tf.yaml' >'$work/clients.yaml'; ! agent-admin create clients --from '$work/clients.yaml' 2>/dev/null && [ ! -e /etc/custos/agents/clients ]"

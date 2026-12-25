@@ -216,7 +216,8 @@ anyway. Check in this order:
 
 - `systemctl list-timers 'agent-schedule@*'`: the timer is missing or
   disabled. `systemctl enable --now agent-schedule@NAME_SCHED.timer`.
-- After `stop-all`, timers stay stopped until `release-all`.
+- After `stop-all`, timers stay stopped until `release-all`, and a
+  timer that fires all the same (after a reboot) starts nothing.
 - `agent-admin trigger NAME_SCHED` runs it by hand and prints why it
   fails (`agent … has no schedule "…"`: the schedule's name in
   `agent.yaml` differs).
@@ -303,6 +304,18 @@ ausearch -m AVC,USER_AVC -ts recent | grep -E 'agent_t|agent_relay_t|mcpsrv_agen
 | `mcpsrv_exec_t` → anything else, for a command you added to `/etc/mcp-gateway/exec.d` | the exec server's domain covers the shipped commands only | a local module for your command: `mcp-gateway-admin profile` drafts one |
 | anything else in these domains | unexpected | report it with the `ausearch` output |
 
+## agent-admin refuses, or says what is left {#agent-admin}
+
+| Message | Meaning and remedy |
+|---|---|
+| `agent …: category … is not promoted: custos-demote.timer could not be enabled …` | nothing would demote the category automatically, so it is not promoted: see why with `systemctl enable --now custos-demote.timer`, then promote again |
+| `/run/custos/lock/agent-….lock is held by another agent-admin for more than 30s: nothing was changed, try again` | another `agent-admin` is changing the same agent's gateway data (a mode, permissions, a pause, a promotion) and has not finished: run the command again; `ps -C agent-admin` shows one that hangs |
+| `no such agent …` (edit, apply-template) | `edit` changes an agent that exists: `agent-admin create` makes one |
+| `"clients" is not a name for an agent`, `a user (or group) agent-… exists that agent-admin did not create` | the agent's account `agent-NAME` would be one that is there for something else: choose another name |
+| `not stopped, and may still run …: sandbox …` (stop-all) | OpenShell did not stop that sandbox; the gateway denies its calls, and the units stay stopped: stop it with the command the message gives, once OpenShell's gateway answers |
+| `agent … is removed from this host, but OpenShell (gateway …) did not delete: …` (delete) | delete what is named with the commands the message gives: the provider holds the agent's gateway credential |
+| `agent-admin: the emergency stop is set (by …, …): no agent starts until agent-admin release-all` in a unit's journal | the unit was started while `stop-all` is in force, and skipped ([chapter 9](09-administration.md#emergency-stop)) |
+
 ## Error messages {#error-messages}
 
 | Message (as printed) | Section |
@@ -326,7 +339,6 @@ ausearch -m AVC,USER_AVC -ts recent | grep -E 'agent_t|agent_relay_t|mcpsrv_agen
 | `not answering (no answer within 8 s): its service may be failing to start; see its Logs` (Cockpit) | [An agent does not start or answer](#agent-start) |
 | `agent …: no action … of activity … in category … ran without an approval in the last week` | the activity and call are not in `agent-admin review NAME CATEGORY`'s list: it had an approval, is older than a week, or belongs to another category |
 | `agent …: category … has not been promoted: its calls all had approvals` | only promoted categories have actions to review |
-| `agent-admin: custos-demote.timer could not be enabled …` | nothing demotes automatically: `systemctl enable --now custos-demote.timer` |
 | `envelope: no windows`, `envelope: windows[…]: …` | write at least one window: `days`, `from`, `to` (`HH:MM`, `from` before `to`), `tz` (an IANA zone such as `Europe/Berlin`) |
 | `envelope: unknown key "…"` | an envelope has `windows` and `rollback` only ([chapter 6](06-permissions-and-modes.md#promote)) |
 | `--despite-readiness needs --reason TEXT` | say why, with `--reason` |

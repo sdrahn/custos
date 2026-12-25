@@ -275,18 +275,23 @@ Chat with patch-pilot, thread t-cli-5f2c9a01d3b7e4a6. An empty line is skipped; 
 > Which security patches are pending?
   [tool] zypp__list_updates
   [tool] zypp__list_updates: done
-Two: SUSE-2026-4411 (openssl) and SUSE-2026-4417 (curl).
+| Two: SUSE-2026-4411 (openssl) and SUSE-2026-4417 (curl).
 ```
 
 `--thread ID` continues one of your own threads (threads are the
 caller's); `--message TEXT` sends one message, prints the answer and
 ends, for scripts. A message whose run failed makes the exit status 1.
 
-The lines indented by two blanks and starting with `[` are the chat's
-own notes. A line of the agent's text that would start that way gets a
-`\` in front, and control characters in what the agent sends (escape
-sequences, for example) are shown in Go's quoted form, such as `\x1b`,
-instead of acting on the terminal.
+Every line of the agent's text starts with `| `. The lines indented by
+two blanks and starting with `[` are the chat's own notes, which the
+agent's text therefore cannot imitate, whatever it starts a line with.
+A script that wants the answer alone takes the lines that start with
+`|`, without those two characters. The note of a pending approval
+names the approval and the tool; it is decided where approvals are
+([chapter 7](07-approvals.md)), never through a link from the agent.
+Control characters in what the agent sends (escape sequences, for
+example) are shown in Go's quoted form, such as `\x1b`, instead of
+acting on the terminal.
 
 ## Schedules {#schedules}
 

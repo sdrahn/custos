@@ -187,28 +187,37 @@ func Relink(a *admin.Admin, name, next string) error {
 	for word.Match(cfg) { // adjacent occurrences share a boundary
 		cfg = word.ReplaceAll(cfg, []byte("${1}"+next+"${2}"))
 	}
+	// The permission to delegate moves from old to next.
+	move := func(d *admin.GatewayData) (bool, error) {
+		moved := false
+		for _, p := range d.Permissions {
+			if p["server"] != "agents" || p["tool"] != "delegate" {
+				continue
+			}
+			if args, ok := p["args"].(map[string]any); ok && args["agent"] == "^"+old+"$" {
+				args["agent"], moved = "^"+next+"$", true
+			}
+		}
+		if !moved {
+			return false, fmt.Errorf("agent %s has no permission to delegate to %s (args: {agent: '^%s$'}) to move to %s", name, old, old, next)
+		}
+		return false, nil
+	}
+	// Refused before the configuration changes; the data is then read
+	// again under its lock, and changed as it is by then.
 	d, err := a.ReadGateway(name)
 	if err != nil {
 		return err
 	}
-	moved := false
-	for _, p := range d.Permissions {
-		if p["server"] != "agents" || p["tool"] != "delegate" {
-			continue
-		}
-		if args, ok := p["args"].(map[string]any); ok && args["agent"] == "^"+old+"$" {
-			args["agent"], moved = "^"+next+"$", true
-		}
-	}
-	if !moved {
-		return fmt.Errorf("agent %s has no permission to delegate to %s (args: {agent: '^%s$'}) to move to %s", name, old, old, next)
+	if _, err := move(d); err != nil {
+		return err
 	}
 	if !bytes.Equal(cfg, cur) {
 		if err := a.EditConfig(name, cfg); err != nil {
 			return err
 		}
 	}
-	if err := a.WriteGateway(name, d, false); err != nil {
+	if err := a.UpdateGateway(name, move); err != nil {
 		return err
 	}
 	link.Next = next

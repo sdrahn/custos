@@ -11,6 +11,14 @@ ConditionPathExists=/etc/custos/agents/%i/agent.yaml
 
 [Service]
 Type=exec
+# Not while the emergency stop is set (agent-admin stop-all, CONTRACT.md
+# §8): the flag is asked for before every start, so that an enabled
+# socket or timer does not bring an agent back after a reboot. systemd
+# skips the unit, without failing it, when ExecCondition= exits with 1
+# to 254, which agent-admin does when the stop is set and when the flag
+# cannot be read. As root ("+"): the unit's user and sandbox are the
+# agent's.
+ExecCondition=+/usr/sbin/agent-admin stopped
 ExecStart=/usr/libexec/custos/agent-launcher serve
 User=agent-%i
 Group=agent-%i

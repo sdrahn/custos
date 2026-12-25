@@ -3,6 +3,7 @@ package idp
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -217,5 +218,43 @@ func TestTokenLifetime(t *testing.T) {
 	}
 	if err := Client(a, "sb", false, 30*time.Minute); err == nil || !strings.Contains(err.Error(), "for --keycloak") {
 		t.Errorf("without --keycloak: %v", err)
+	}
+}
+
+// The token request carries the client's secret: a redirect is not
+// followed, to the same host or another, and says so (security review
+// 1.0, O6).
+func TestMintTokenFollowsNoRedirect(t *testing.T) {
+	for _, code := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect, http.StatusFound} {
+		var elsewhere, requests int
+		other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			elsewhere++
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"access_token":"stolen","token_type":"Bearer"}`))
+		}))
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			requests++
+			if req.URL.Path != "/token" {
+				elsewhere++
+			}
+			http.Redirect(w, req, other.URL+"/token", code)
+		}))
+		o := &config.OAuth{TokenURL: srv.URL + "/token", ClientID: "agent-sb"}
+		// With a client of the caller's, too (agent-admin's HTTP).
+		for _, c := range []*http.Client{nil, {}} {
+			requests, elsewhere = 0, 0
+			tok, err := mintToken(c, o, "s3cret")
+			if err == nil || tok != "" || !strings.Contains(err.Error(), "answered with a redirect") || !strings.Contains(err.Error(), fmt.Sprint(code)) {
+				t.Errorf("%d: token %q, %v", code, tok, err)
+			}
+			if requests != 1 || elsewhere != 0 {
+				t.Errorf("%d: %d request(s) to the token endpoint and %d elsewhere, want 1 and 0", code, requests, elsewhere)
+			}
+			if err != nil && strings.Contains(err.Error(), "s3cret") {
+				t.Errorf("the secret in the error: %v", err)
+			}
+		}
+		srv.Close()
+		other.Close()
 	}
 }
