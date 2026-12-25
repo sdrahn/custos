@@ -59,7 +59,7 @@ func TestFence(t *testing.T) {
 	if err := a.Fence("patch-pilot"); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(r.Cmds, "systemctl set-property --runtime agent@patch-pilot.service IPAddressAllow=10.0.5.20") {
+	if !slices.Contains(r.Cmds, "systemctl set-property --runtime agent@patch-pilot.service IPAddressAllow= IPAddressAllow=localhost IPAddressAllow=10.0.5.20") {
 		t.Errorf("commands %v", r.Cmds)
 	}
 	os.WriteFile(f, []byte(oshYml), 0o644)

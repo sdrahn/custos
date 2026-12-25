@@ -20,6 +20,13 @@ EnvironmentFile=/etc/custos/agents/%i/openshell.env
 # its forwards in root's home: systemd sets no HOME for a service
 # without User=, and then the CLI knows no gateway.
 Environment=HOME=/root
+# Not while the emergency stop is set (agent-admin stop-all, CONTRACT.md
+# §8): the flag is asked for before every start, so that an enabled
+# socket or timer does not bring an agent back after a reboot. systemd
+# skips the unit, without failing it, when ExecCondition= exits with 1
+# to 254, which agent-admin does when the stop is set and when the flag
+# cannot be read.
+ExecCondition=/usr/sbin/agent-admin stopped
 # The sandbox must be Ready before the forward and the relay: on a
 # restart, the stop just before may still be finishing, and OpenShell
 # refuses a start until it has (agent-openshell-start waits, up to 120s,

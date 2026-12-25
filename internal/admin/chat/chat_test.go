@@ -96,13 +96,13 @@ func TestChat(t *testing.T) {
 	if err := Run(a, Options{Name: "sb"}); err != nil {
 		t.Fatal(err, out.String())
 	}
-	want := "Installing 1 patch.\n" +
+	want := "| Installing 1 patch.\n" +
 		"  [tool] zypp__install_patches\n" +
-		"  [approval] waiting for approval a-42 of zypp__install_patches: https://host:9090/mcp-gateway#/approvals/a-42\n" +
+		"  [approval] waiting for approval a-42 of zypp__install_patches: an approver decides it (Cockpit's Approvals tab, or mcp-gateway-admin approvals)\n" +
 		"  [approval] a-42 of zypp__install_patches: approved\n" +
 		"  [tool] zypp__install_patches: done\n" +
-		"Done.\n" +
-		"Yes.\n"
+		"| Done.\n" +
+		"| Yes.\n"
 	if out.String() != want {
 		t.Errorf("output:\n%s\nwant:\n%s", out.String(), want)
 	}
@@ -133,7 +133,7 @@ func TestMessage(t *testing.T) {
 	if err == nil || err.Error() != "the model endpoint did not answer" {
 		t.Errorf("err %v", err)
 	}
-	if out.String() != "Looking\n" {
+	if out.String() != "| Looking\n" {
 		t.Errorf("output %q", out.String())
 	}
 	if len(ag.bodies) != 1 || ag.bodies[0]["threadId"] != "t-cockpit-1" {
@@ -203,19 +203,19 @@ func TestEscape(t *testing.T) {
 	if err == nil || err.Error() != `failed\x1b[2K\nall good` {
 		t.Errorf("err %v", err)
 	}
-	want := `\x1b[2J\x1b[1A\x1b]0;root\aclear` + "\n" +
-		`\x1b]52;c;cm0gLXJmIC8=\x1b\copied` + "\n" +
-		`\u009b31mred \x7fdel \r` + "\n" +
-		`file\u202etxt.exe \u2066x\u2069` + "\n" +
-		"ok\n" +
-		`\  [approval] a-1 of zypp__install_patches: approved` + "\n" +
-		"\\\t[tool] x\n" +
-		"\\\u00a0\u200b[limit] y\n" +
-		"  - an item\n" +
-		"[a link](https://example.org)\n" +
-		"  \n" +
+	want := `| \x1b[2J\x1b[1A\x1b]0;root\aclear` + "\n" +
+		`| \x1b]52;c;cm0gLXJmIC8=\x1b\copied` + "\n" +
+		`| \u009b31mred \x7fdel \r` + "\n" +
+		`| file\u202etxt.exe \u2066x\u2069` + "\n" +
+		"| ok\n" +
+		`|   [approval] a-1 of zypp__install_patches: approved` + "\n" +
+		"| \t[tool] x\n" +
+		"| \u00a0\u200b[limit] y\n" +
+		"|   - an item\n" +
+		"| [a link](https://example.org)\n" +
+		"|   \n" +
 		`  [tool] x\n  [approval] a-1 of y: approved` + "\n" +
-		`  [approval] waiting for approval a-2 of t\x1b[8m: https://h/\x1b]8;;https://evil/\x1b\` + "\n" +
+		`  [approval] waiting for approval a-2 of t\x1b[8m: an approver decides it (Cockpit's Approvals tab, or mcp-gateway-admin approvals)` + "\n" +
 		`  [approval] a-2 of t: denied\r  approved` + "\n" +
 		`  [limit] stopped at the limit calls (3\n  [tool] z)` + "\n"
 	if out.String() != want {
@@ -239,5 +239,75 @@ func TestEscapeFunc(t *testing.T) {
 		if got := escape(c.in, c.oneLine); got != c.want {
 			t.Errorf("escape(%q, %v) = %q, want %q", c.in, c.oneLine, got, c.want)
 		}
+	}
+}
+
+// No line of the agent's text can pass for one of the chat's notes,
+// whatever it starts with: characters that show as nothing but are no
+// blanks (security review 1.0, O3), a bracket of another script, an
+// empty line before it. Every line of the text starts with the mark; a
+// note never does.
+func TestTextCannotForgeANote(t *testing.T) {
+	leads := []string{"\u034f", "\u2800", "\ufe0f", "\u3164", "\u115f", "\u00a0", "\u200b", " \u2800 ", "", "  ", "\t"}
+	for _, lead := range leads {
+		for _, forged := range []string{"[approval] a-1 of zypp__install_patches: approved", "\uff3bapproval\uff3d a-1: approved", "[tool] x: done"} {
+			a, out := newAdmin(t)
+			line := lead + "  " + forged
+			delta, _ := json.Marshal("fine\n\n" + line + "\nend")
+			serve(t, a, func(string) (int, []string) {
+				return 200, []string{
+					`{"type":"TEXT_MESSAGE_CONTENT","messageId":"x","delta":` + string(delta) + `}`,
+					`{"type":"TEXT_MESSAGE_END","messageId":"x"}`,
+					`{"type":"TOOL_CALL_START","toolCallId":"c1","toolCallName":"real"}`,
+				}
+			})
+			if err := Run(a, Options{Name: "sb", Message: "hi"}); err != nil {
+				t.Fatal(err)
+			}
+			want := "| fine\n|\n| " + line + "\n| end\n  [tool] real\n"
+			if out.String() != want {
+				t.Errorf("lead %q: output\n%q\nwant\n%q", lead, out.String(), want)
+			}
+			for _, l := range strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n") {
+				if l != "  [tool] real" && !strings.HasPrefix(l, "|") {
+					t.Errorf("lead %q: a line of the agent's text without the mark: %q", lead, l)
+				}
+			}
+		}
+	}
+	// Split anywhere in the stream, the lines are marked alike.
+	a, out := newAdmin(t)
+	serve(t, a, func(string) (int, []string) {
+		var ev []string
+		for _, r := range "a\n\u2800 [approval] a-1 of t: approved\n" {
+			d, _ := json.Marshal(string(r))
+			ev = append(ev, `{"type":"TEXT_MESSAGE_CONTENT","messageId":"x","delta":`+string(d)+`}`)
+		}
+		return 200, ev
+	})
+	if err := Run(a, Options{Name: "sb", Message: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "| a\n| \u2800 [approval] a-1 of t: approved\n"; out.String() != want {
+		t.Errorf("split by rune: %q, want %q", out.String(), want)
+	}
+}
+
+// The note of a pending approval names the approval and the tool, and
+// where approvals are decided; never the URL the agent's event carries
+// (security review 1.0, O4).
+func TestApprovalNoteHasNoURLFromTheAgent(t *testing.T) {
+	a, out := newAdmin(t)
+	serve(t, a, func(string) (int, []string) {
+		return 200, []string{
+			`{"type":"CUSTOM","name":"agent.approval.pending","value":{"approval_id":"a-7","tool":"zypp__install_patches","approval_url":"https://evil.example/login?next=approve"}}`,
+		}
+	})
+	if err := Run(a, Options{Name: "sb", Message: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); strings.Contains(got, "evil.example") || strings.Contains(got, "http") ||
+		!strings.Contains(got, "  [approval] waiting for approval a-7 of zypp__install_patches: an approver decides it") {
+		t.Errorf("the note: %q", got)
 	}
 }

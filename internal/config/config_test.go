@@ -147,11 +147,18 @@ func TestGatewayOAuth(t *testing.T) {
 		"gateway: {servers: [a], url: \"https://gw/mcp\", oauth: {token_url: \"https://idp/token\", client_id: agent-ab, scopes: [mcp]}}" + osh:                     "",
 		"gateway: {servers: [a], url: \"https://gw/mcp\", oauth: {token_url: \"http://127.0.0.1:1/token\", client_id: agent-ab, refresh_before_seconds: 60}}" + osh: "",
 		"gateway: {servers: [a], url: \"https://gw/mcp\", oauth: {token_url: \"http://idp/token\", client_id: agent-ab}}" + osh:                                     "want an https URL",
-		"gateway: {servers: [a], url: \"https://gw/mcp\", oauth: {token_url: \"https://idp/token\"}}" + osh:                                                         "client_id",
-		"gateway: {servers: [a], url: \"https://gw/mcp\", oauth: {token_url: \"https://idp/token\", client_id: agent-ab, scopes: [\"a b\"]}}" + osh:                 "scope names",
-		"gateway: {servers: [a], url: \"https://gw/mcp\", oauth: {token_url: \"https://idp/token\", client_id: agent-ab, refresh_before_seconds: -1}}" + osh:        "0 or more",
-		"gateway: {servers: [a], url: \"https://gw/mcp\", oauth: {token_url: \"https://idp/token\", client_id: agent-ab, secret: x}}" + osh:                         "secret",
-		"gateway: {servers: [a], url: \"https://gw/mcp\", oauth: {token_url: \"https://idp/token\", client_id: agent-ab}}\n":                                        "only with sandbox kind openshell",
+		// Plain http only to the host itself: host.openshell.internal is
+		// the host only inside a sandbox, and the secret is sent from the
+		// host (security review 1.0, O7).
+		"gateway: {servers: [a], url: \"https://gw/mcp\", oauth: {token_url: \"http://host.openshell.internal:8080/token\", client_id: agent-ab}}" + osh:     "want an https URL",
+		"gateway: {servers: [a], url: \"https://gw/mcp\", oauth: {token_url: \"http://localhost:8080/token\", client_id: agent-ab}}" + osh:                   "",
+		"gateway: {servers: [a], url: \"https://gw/mcp\", oauth: {token_url: \"http://[::1]:8080/token\", client_id: agent-ab}}" + osh:                       "",
+		"gateway: {servers: [a], url: \"https://gw/mcp\", oauth: {token_url: \"https://host.openshell.internal/token\", client_id: agent-ab}}" + osh:         "",
+		"gateway: {servers: [a], url: \"https://gw/mcp\", oauth: {token_url: \"https://idp/token\"}}" + osh:                                                  "client_id",
+		"gateway: {servers: [a], url: \"https://gw/mcp\", oauth: {token_url: \"https://idp/token\", client_id: agent-ab, scopes: [\"a b\"]}}" + osh:          "scope names",
+		"gateway: {servers: [a], url: \"https://gw/mcp\", oauth: {token_url: \"https://idp/token\", client_id: agent-ab, refresh_before_seconds: -1}}" + osh: "0 or more",
+		"gateway: {servers: [a], url: \"https://gw/mcp\", oauth: {token_url: \"https://idp/token\", client_id: agent-ab, secret: x}}" + osh:                  "secret",
+		"gateway: {servers: [a], url: \"https://gw/mcp\", oauth: {token_url: \"https://idp/token\", client_id: agent-ab}}\n":                                 "only with sandbox kind openshell",
 	} {
 		c, err := Parse([]byte(base + gw))
 		switch {
@@ -262,6 +269,19 @@ func TestCheckEventUnits(t *testing.T) {
 	} {
 		if err := CheckEventUnits(c.units); err == nil || !strings.Contains(err.Error(), c.says) {
 			t.Errorf("%v: %v, want %q", c.units, err, c.says)
+		}
+	}
+}
+
+// "clients" is a valid name that no new agent gets: its account would be
+// agent-clients, the supervisors' group (security review 1.0, R5).
+func TestReservedName(t *testing.T) {
+	if !ValidName("clients") || ReservedName("clients") == "" {
+		t.Error("clients is not reserved")
+	}
+	for _, ok := range []string{"client", "clients-2", "my-clients", "patch-pilot"} {
+		if why := ReservedName(ok); why != "" {
+			t.Errorf("%s is reserved: %s", ok, why)
 		}
 	}
 }
