@@ -60,6 +60,16 @@ func isLoopback(h string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// isHostLoopback: localhost or a loopback address, as the host itself
+// resolves them.
+func isHostLoopback(h string) bool {
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
 var credRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // ValidCredential reports whether s is a valid credential name.
@@ -98,6 +108,18 @@ func LooksLikeSecret(s string) bool {
 // repeating it (it may be one: it must not reach a log).
 const SecretAsName = "model.credential looks like a key, not a name: it takes the name the key is stored under " +
 	"with agent-admin set-credential, such as model-key"
+
+// ReservedName says why a name that is valid is still no new agent's,
+// "" when it may be one. An agent runs as the user and the group
+// agent-NAME: "clients" would be agent-clients, the group of the people
+// who supervise agents, which may use every agent's socket
+// (CONTRACT.md §2).
+func ReservedName(s string) string {
+	if s == "clients" {
+		return "agent-clients is the group of the people who supervise agents (CONTRACT.md §2)"
+	}
+	return ""
+}
 
 // ValidName reports whether s is a valid agent name.
 func ValidName(s string) bool { return nameRE.MatchString(s) }
@@ -494,8 +516,11 @@ func (c *Config) Check() error {
 		if c.Sandbox.Kind != "openshell" {
 			bad("gateway.oauth: only with sandbox kind openshell (OpenShell's gateway mints the tokens)")
 		}
+		// The client's secret goes there, from the host: plain http only
+		// to the host itself. host.openshell.internal is the host only
+		// inside a sandbox; on the host it is whatever DNS says.
 		u, err := url.Parse(o.TokenURL)
-		if err != nil || (u.Scheme != "https" && !(u.Scheme == "http" && isLoopback(u.Hostname()))) || u.Host == "" {
+		if err != nil || (u.Scheme != "https" && !(u.Scheme == "http" && isHostLoopback(u.Hostname()))) || u.Host == "" {
 			bad("gateway.oauth.token_url: %q: want an https URL (http only on the host's loopback, for tests)", o.TokenURL)
 		}
 		if o.ClientID == "" || strings.ContainsAny(o.ClientID, " \t\n=") {

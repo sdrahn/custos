@@ -93,3 +93,21 @@ func TestOpenShellSandboxName(t *testing.T) {
 		t.Errorf("${OPENSHELL_SANDBOX} in %d commands, want 6 (start, the forward stopped and started, the logs, the forward and the sandbox stopped)", n)
 	}
 }
+
+// The emergency stop holds across a reboot (security review 1.0, R4):
+// every unit that runs an agent or starts an activity asks for the stop
+// flag before it starts, first of all its commands. agent@.service asks
+// as root ("+"), not as the agent's user in the agent's sandbox.
+func TestUnitsAskForTheEmergencyStop(t *testing.T) {
+	for unit, want := range map[string]string{
+		"agent@.service":           "+/usr/sbin/agent-admin stopped",
+		"agent-openshell@.service": "/usr/sbin/agent-admin stopped",
+		"agent-schedule@.service":  "/usr/sbin/agent-admin stopped",
+		"agent-event@.service":     "/usr/sbin/agent-admin stopped",
+	} {
+		u := settings(t, "../../systemd/"+unit)
+		if c := u["ExecCondition"]; len(c) != 1 || c[0] != want {
+			t.Errorf("%s: ExecCondition %v, want %q", unit, c, want)
+		}
+	}
+}

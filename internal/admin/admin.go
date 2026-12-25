@@ -18,6 +18,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -147,6 +148,12 @@ func (a *Admin) Check(target string) error {
 	if err := a.checkModelCredential(cfg); err != nil {
 		return err
 	}
+	// A file for an agent that is not there yet: create would refuse it.
+	if _, err := os.Stat(a.AgentDir(cfg.Name)); err != nil {
+		if why := config.ReservedName(cfg.Name); why != "" {
+			return fmt.Errorf("%q is not a name for an agent: %s", cfg.Name, why)
+		}
+	}
 	a.noteGatewayHost(cfg)
 	a.noteRefresh(cfg)
 	return nil
@@ -179,6 +186,9 @@ func (a *Admin) CreateConfig(name string, b []byte) (err error) {
 	dir := a.AgentDir(name)
 	if _, err := os.Stat(dir); err == nil {
 		return fmt.Errorf("agent %s exists", name)
+	}
+	if err := a.checkAccount(name); err != nil {
+		return err
 	}
 	if err := a.checkModelCredential(cfg); err != nil {
 		return err
@@ -233,6 +243,42 @@ func (a *Admin) CreateConfig(name string, b []byte) (err error) {
 		return a.createOpenShell(cfg)
 	}
 	return a.Run(nil, "systemctl", "enable", "--now", "agent@"+name+".socket")
+}
+
+// passwdFile and groupFile (delegation.go) are the host's accounts.
+const passwdFile = "/etc/passwd"
+
+// checkAccount refuses a new agent whose account would be one that is
+// there already and not an agent's (security review 1.0, R5). An agent
+// runs as the user and the group agent-NAME, which systemd-sysusers
+// makes; a group of that name that exists becomes the user's primary
+// group as it is. "clients" would thus run in agent-clients, the group
+// of the people who supervise agents, which may use every agent's
+// socket: the name is reserved (config.ReservedName), and any other
+// user or group agent-NAME that agent-admin did not make (no
+// /etc/sysusers.d/agent-NAME.conf, which stays when an agent is
+// deleted) is refused.
+func (a *Admin) checkAccount(name string) error {
+	if why := config.ReservedName(name); why != "" {
+		return fmt.Errorf("%q is not a name for an agent: %s", name, why)
+	}
+	user := "agent-" + name
+	if _, err := os.Stat(a.Path(filepath.Join(SysusersDir, user+".conf"))); err == nil {
+		return nil // an agent of that name before: its account
+	}
+	for _, f := range []struct{ file, what string }{{passwdFile, "user"}, {groupFile, "group"}} {
+		b, err := os.ReadFile(a.Path(f.file))
+		if err != nil {
+			continue
+		}
+		for _, l := range strings.Split(string(b), "\n") {
+			if n, _, _ := strings.Cut(l, ":"); n == user {
+				return fmt.Errorf("a %s %s exists that agent-admin did not create (no %s): agent %s would run with that account; choose another name",
+					f.what, user, filepath.Join(SysusersDir, user+".conf"), name)
+			}
+		}
+	}
+	return nil
 }
 
 // checkForwardPort refuses an OpenShell agent whose forward port (from
@@ -451,6 +497,15 @@ func (a *Admin) EditConfig(name string, b []byte) (err error) {
 		return fmt.Errorf("the file is for agent %q, not %q", cfg.Name, name)
 	}
 	dir := a.AgentDir(name)
+	// Only an agent that is there: edit never makes one (no user, no
+	// gateway data, no unit), and a directory with an agent.yaml would
+	// pass for one (list; security review 1.0, R8).
+	if _, err := os.Stat(filepath.Join(dir, "agent.yaml")); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("no such agent %s (agent-admin create makes one)", name)
+		}
+		return err
+	}
 	old, err := config.Load(dir)
 	if err != nil {
 		old = nil // the sandbox's inputs count as changed
@@ -660,29 +715,86 @@ func (a *Admin) sandboxImage(name string) string {
 	return a.Image
 }
 
+// openShellEnv reads a value of the agent's openshell.env, which create
+// writes for an OpenShell agent and nothing changes afterwards; ok is
+// false when the agent has no such file.
+func (a *Admin) openShellEnv(name, key string) (value string, ok bool) {
+	b, err := os.ReadFile(filepath.Join(a.AgentDir(name), "openshell.env"))
+	if err != nil {
+		return "", false
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if v, found := strings.CutPrefix(l, key+"="); found {
+			return strings.TrimSpace(v), true
+		}
+	}
+	return "", true
+}
+
+// openShellOf says whether the agent runs in an OpenShell sandbox, and
+// on which OpenShell gateway: by its agent.yaml where that loads, else
+// by its openshell.env. An agent whose configuration is broken or gone
+// is thus still stopped and deleted as what it is, with its sandbox
+// (security review 1.0, R4, R8); gateway is "" where the file does not
+// say.
+func (a *Admin) openShellOf(name string) (gateway string, ok bool) {
+	if cfg, err := config.Load(a.AgentDir(name)); err == nil {
+		return cfg.Sandbox.OpenShellGateway, cfg.Sandbox.Kind == "openshell"
+	}
+	return a.openShellEnv(name, "OPENSHELL_GATEWAY")
+}
+
+// agentNames are the agents (List) and what is left of one: a directory
+// with an openshell.env but no agent.yaml, whose sandbox may still run.
+func (a *Admin) agentNames() []string {
+	names, _ := a.List()
+	m, _ := filepath.Glob(a.Path(filepath.Join(config.ConfigRoot, "*", "openshell.env")))
+	for _, f := range m {
+		if n := filepath.Base(filepath.Dir(f)); config.ValidName(n) && !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
 // Delete removes an agent. Its user stays: uids are not reused while
-// files may still be theirs.
+// files may still be theirs. An OpenShell agent's sandbox and provider
+// go first (the provider holds the gateway token, or the OAuth client
+// OpenShell mints tokens with); what OpenShell did not delete is an
+// error that names it, after the agent is removed from the host.
 func (a *Admin) Delete(name string, keepState bool) error {
 	if err := host.CheckName(name); err != nil {
 		return err
 	}
 	cfg, _ := config.Load(a.AgentDir(name))
 	units := []string{"agent@" + name + ".socket", "agent@" + name + ".service"}
-	if cfg != nil && cfg.Sandbox.Kind == "openshell" {
+	g, osh := a.openShellOf(name)
+	if osh {
 		units = []string{"agent-openshell@" + name + ".socket", "agent-openshell@" + name + ".service"}
-		g := cfg.Sandbox.OpenShellGateway
-		defer func() {
-			a.Run(nil, "openshell", "-g", g, "sandbox", "delete", openshell.SandboxName(name))
-			a.Run(nil, "openshell", "-g", g, "provider", "delete", openshell.ProviderName(name))
-			a.Run(nil, "openshell", "-g", g, "profile", "delete", openshell.ProfileID(name))
-		}()
+	}
+	// The timers by their drop-ins, which an agent.yaml that does not
+	// load cannot name.
+	timers, _ := filepath.Glob(a.Path(filepath.Join(UnitDir, "agent-schedule@"+name+"_*")))
+	for _, t := range timers {
+		if u, ok := strings.CutSuffix(filepath.Base(t), ".timer.d"); ok {
+			units = append(units, u+".timer")
+		}
 	}
 	if cfg != nil {
 		for _, s := range cfg.Schedules {
-			units = append(units, scheduleUnit(name, s.Name)+".timer")
+			if u := scheduleUnit(name, s.Name) + ".timer"; !slices.Contains(units, u) {
+				units = append(units, u)
+			}
 		}
 	}
+	// set-credential enables the socket once the sandbox is made.
+	hadSandbox := osh && a.enabled("agent-openshell@"+name+".socket")
 	a.Run(nil, "systemctl", append([]string{"disable", "--now"}, units...)...)
+	var left error
+	if osh {
+		left = a.deleteOpenShell(name, g, hadSandbox)
+	}
 	rm := []string{a.AgentDir(name), a.GatewayFile(name), a.Path(filepath.Join(UnitDir, "agent@"+name+".service.d")),
 		a.Path(filepath.Join(UnitDir, "agent-openshell@"+name+".service.d")),
 		// The socket's directory: systemd removes the socket at stop
@@ -691,7 +803,6 @@ func (a *Admin) Delete(name string, keepState bool) error {
 		a.Path(filepath.Join(SocketDir, name))}
 	matches, _ := filepath.Glob(a.Path(filepath.Join(CredstoreDir, "agent-"+name+".*")))
 	rm = append(rm, matches...)
-	timers, _ := filepath.Glob(a.Path(filepath.Join(UnitDir, "agent-schedule@"+name+"_*")))
 	rm = append(rm, timers...)
 	a.removeEvents(name)
 	if !keepState {
@@ -699,10 +810,42 @@ func (a *Admin) Delete(name string, keepState bool) error {
 	}
 	for _, p := range rm {
 		if err := os.RemoveAll(p); err != nil {
-			return err
+			return errors.Join(err, left)
 		}
 	}
-	return a.Run(nil, "systemctl", "daemon-reload")
+	return errors.Join(a.Run(nil, "systemctl", "daemon-reload"), left)
+}
+
+// deleteOpenShell deletes the agent's sandbox, provider and provider
+// profile on OpenShell gateway g. OpenShell deletes a running sandbox in
+// the background and keeps a provider a sandbox uses, so it waits until
+// the sandbox is gone before the provider. hadSandbox: set-credential
+// made the sandbox and its provider, so a deletion OpenShell refuses is
+// an error; before that there is neither, and a refusal says only so.
+func (a *Admin) deleteOpenShell(name, g string, hadSandbox bool) error {
+	sb, prov := openshell.SandboxName(name), openshell.ProviderName(name)
+	if g == "" {
+		return fmt.Errorf("agent %s is removed from this host, but its openshell.env does not name its OpenShell gateway: "+
+			"delete sandbox %s and provider %s there (openshell -g GATEWAY sandbox delete %s; openshell -g GATEWAY provider delete %s)", name, sb, prov, sb, prov)
+	}
+	var left []string
+	derr := a.Run(nil, "openshell", "-g", g, "sandbox", "delete", sb)
+	switch {
+	case derr == nil:
+		if err := a.waitSandboxGone(&config.Config{Name: name, Sandbox: config.Sandbox{OpenShellGateway: g}}); err != nil {
+			left = append(left, "sandbox "+sb+" (openshell -g "+g+" sandbox delete "+sb+")")
+		}
+	case hadSandbox:
+		left = append(left, "sandbox "+sb+" (openshell -g "+g+" sandbox delete "+sb+")")
+	}
+	if err := a.Run(nil, "openshell", "-g", g, "provider", "delete", prov); err != nil && hadSandbox {
+		left = append(left, "provider "+prov+", which holds its gateway credential (openshell -g "+g+" provider delete "+prov+")")
+	}
+	a.Run(nil, "openshell", "-g", g, "profile", "delete", openshell.ProfileID(name))
+	if len(left) == 0 {
+		return nil
+	}
+	return fmt.Errorf("agent %s is removed from this host, but OpenShell (gateway %s) did not delete: %s", name, g, strings.Join(left, "; "))
 }
 
 // SetCredential encrypts a secret from stdin for the agent (§5).
@@ -842,8 +985,61 @@ func (a *Admin) ReadGateway(name string) (*GatewayData, error) {
 // WriteGateway writes the agent's gateway data. reduces: the change only
 // takes from the agent (a pause, a demotion, a lower mode), which a
 // sealed host writes even when the data does not verify, or the key
-// cannot be used (unsigned then; gatewayYAML).
+// cannot be used (unsigned then; gatewayYAML). It is for data that
+// depends on nothing in the file (a new agent's); a change of what is
+// there is UpdateGateway's.
 func (a *Admin) WriteGateway(name string, d *GatewayData, reduces bool) error {
+	unlock, err := a.Lock("agent-" + name)
+	if err != nil {
+		return err
+	}
+	err = a.writeGateway(name, d, reduces)
+	unlock()
+	if err != nil {
+		return err
+	}
+	return a.waitGateway(name, d)
+}
+
+// UpdateGateway changes the agent's gateway data: it reads the data,
+// lets change alter it and writes it, all under the agent's lock, so
+// that two changes at the same time (a pause while a promotion is
+// written, the evaluator's demotion and a person's mode) both hold: none
+// writes what it read before the other. change says whether it only
+// takes from the agent (reduces, as for WriteGateway); an error from it
+// leaves the file as it is. It must not take long: what does (the
+// readiness measures, a call to the agent) is done before, and checked
+// again in change against the data as it is then.
+func (a *Admin) UpdateGateway(name string, change func(d *GatewayData) (reduces bool, err error)) error {
+	d, err := a.updateGateway(name, change)
+	if err != nil {
+		return err
+	}
+	return a.waitGateway(name, d)
+}
+
+// updateGateway is UpdateGateway without the wait for the gateway's
+// OPA: the data as written, for waitGateway.
+func (a *Admin) updateGateway(name string, change func(d *GatewayData) (reduces bool, err error)) (*GatewayData, error) {
+	unlock, err := a.Lock("agent-" + name)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	d, err := a.ReadGateway(name)
+	if err != nil {
+		return nil, err
+	}
+	reduces, err := change(d)
+	if err != nil {
+		return nil, err
+	}
+	return d, a.writeGateway(name, d, reduces)
+}
+
+// writeGateway writes the data and root's records of it; the caller
+// holds the agent's lock.
+func (a *Admin) writeGateway(name string, d *GatewayData, reduces bool) error {
 	if d.Permissions == nil {
 		d.Permissions = []map[string]any{}
 	}
@@ -860,6 +1056,12 @@ func (a *Admin) WriteGateway(name string, d *GatewayData, reduces bool) error {
 	}
 	recordData()
 	a.recordPermissions(name, from, d.Permissions)
+	return nil
+}
+
+// waitGateway waits until the gateway's OPA has the data as written
+// (waitPolicy), without the lock: a slow OPA holds nobody else up.
+func (a *Admin) waitGateway(name string, d *GatewayData) error {
 	return a.waitPolicy("mcp/agents/"+name, func(v any) bool {
 		m, _ := v.(map[string]any)
 		perms, _ := m["permissions"].([]any)
@@ -917,13 +1119,11 @@ func (a *Admin) SetMode(name, mode string) error {
 	default:
 		return fmt.Errorf("mode %q: want advisory, supervised or bounded", mode)
 	}
-	d, err := a.ReadGateway(name)
-	if err != nil {
-		return err
-	}
-	lower := modeRank[mode] < modeRank[d.Mode]
-	d.Mode = mode
-	return a.WriteGateway(name, d, lower)
+	return a.UpdateGateway(name, func(d *GatewayData) (bool, error) {
+		lower := modeRank[mode] < modeRank[d.Mode]
+		d.Mode = mode
+		return lower, nil
+	})
 }
 
 // ownerRE is an owner rule: the gateway's approver forms but "self"
@@ -959,12 +1159,10 @@ func (a *Admin) SetOwners(name string, owners []string) error {
 			out = append(out, o)
 		}
 	}
-	d, err := a.ReadGateway(name)
-	if err != nil {
-		return err
-	}
-	d.Owners = out
-	if err := a.WriteGateway(name, d, false); err != nil {
+	if err := a.UpdateGateway(name, func(d *GatewayData) (bool, error) {
+		d.Owners = out
+		return false, nil
+	}); err != nil {
 		return err
 	}
 	if len(out) == 0 {
@@ -991,12 +1189,10 @@ func (a *Admin) SetPermissions(name string, from io.Reader) error {
 	if err := a.CheckEnabled(name, "permissions", perms); err != nil {
 		return err
 	}
-	d, err := a.ReadGateway(name)
-	if err != nil {
-		return err
-	}
-	d.Permissions = perms
-	return a.WriteGateway(name, d, false)
+	return a.UpdateGateway(name, func(d *GatewayData) (bool, error) {
+		d.Permissions = perms
+		return false, nil
+	})
 }
 
 // ParsePermissions reads and checks a YAML list of gateway permissions.
@@ -1055,7 +1251,7 @@ func (a *Admin) Pause(name, by string, on bool) error {
 		path = "/v1/pause"
 	}
 	sock := filepath.Join(SocketDir, name, "api.sock")
-	d, err := a.ReadGateway(name)
+	_, err := a.ReadGateway(name)
 	if errors.Is(err, os.ErrNotExist) {
 		// An agent the gateway has no data for (another host's, §3): the
 		// gateway denies it everything already; the host's part (§8) is
@@ -1069,13 +1265,28 @@ func (a *Admin) Pause(name, by string, on bool) error {
 	if err != nil {
 		return err
 	}
-	d.Paused, d.PausedBy = on, ""
+	// The data is read again under its lock, and only the pause changes:
+	// a promotion or a mode written meanwhile stays (UpdateGateway).
+	set := func(d *GatewayData) (bool, error) {
+		d.Paused, d.PausedBy = on, ""
+		if on {
+			d.PausedBy = by + " " + a.Now().UTC().Format(time.RFC3339)
+		}
+		return on, nil
+	}
+	// Root's record once the data is written, whether or not the
+	// gateway's OPA loads it in time: the agent's own agent.paused is
+	// not all an incident's account rests on (security review 1.0, R8).
 	if on {
-		d.PausedBy = by + " " + a.Now().UTC().Format(time.RFC3339)
 		// The host first: a pause holds there whatever the gateway's
 		// policy does, and a slow OPA delays nothing (security review M3).
 		herr := a.Control(sock, path)
-		if err := a.WriteGateway(name, d, true); err != nil {
+		d, err := a.updateGateway(name, set)
+		if err == nil {
+			a.Record(journal.PauseSet, name, fmt.Sprintf("%s paused agent %s", by, name), journal.Fields{"BY": by})
+			err = a.waitGateway(name, d)
+		}
+		if err != nil {
 			if herr == nil {
 				return fmt.Errorf("agent %s is paused on its host, but the gateway's data: %w", name, err)
 			}
@@ -1087,7 +1298,12 @@ func (a *Admin) Pause(name, by string, on bool) error {
 		return nil
 	}
 	// Resuming: the gateway first, so the host never runs ahead of it.
-	if err := a.WriteGateway(name, d, false); err != nil {
+	d, err := a.updateGateway(name, set)
+	if err != nil {
+		return err
+	}
+	a.Record(journal.PauseCleared, name, fmt.Sprintf("%s resumed agent %s", by, name), journal.Fields{"BY": by})
+	if err := a.waitGateway(name, d); err != nil {
 		return err
 	}
 	if err := a.Control(sock, path); err != nil {
@@ -1103,6 +1319,11 @@ func (a *Admin) Pause(name, by string, on bool) error {
 // first, then the units and sandboxes stop, and only then does it wait
 // for the gateway's OPA to load the flag. A slow or failing OPA delays
 // nothing and is reported (security review M3).
+//
+// The flag also keeps the units from starting again, after a reboot
+// too: each agent unit asks for it before it starts (ExecCondition=,
+// agent-admin stopped). A sandbox that could not be stopped is an error
+// that names it (security review 1.0, R4).
 func (a *Admin) StopAll(by string) error {
 	ferr := a.writeStopFlag(true, by)
 	// Root's record: readiness counts an approved call whose activity it
@@ -1113,12 +1334,19 @@ func (a *Admin) StopAll(by string) error {
 	if err != nil {
 		err = fmt.Errorf("stopping the agents' units: %w", err)
 	}
-	// Sandboxes outlive their relay unit: stop them by name as well.
-	names, _ := a.List()
-	for _, n := range names {
-		if cfg, e := config.Load(a.AgentDir(n)); e == nil && cfg.Sandbox.Kind == "openshell" {
-			a.Run(nil, "openshell", "-g", cfg.Sandbox.OpenShellGateway, "sandbox", "stop", openshell.SandboxName(n))
+	// Sandboxes outlive their relay unit: stop them by name as well, also
+	// one whose agent.yaml does not load.
+	var running []string
+	for _, n := range a.agentNames() {
+		if g, ok := a.openShellOf(n); ok {
+			if e := a.stopSandbox(n, g); e != nil {
+				running = append(running, e.Error())
+			}
 		}
+	}
+	var serr error
+	if len(running) > 0 {
+		serr = fmt.Errorf("not stopped, and may still run (the gateway denies their calls): %s", strings.Join(running, "; "))
 	}
 	if ferr == nil {
 		if werr := a.waitPolicy("mcp/agents/_control/stopped", func(v any) bool { return v == true }); werr != nil {
@@ -1127,7 +1355,67 @@ func (a *Admin) StopAll(by string) error {
 	} else {
 		ferr = fmt.Errorf("the agents' units are stopped, but the gateway's flag was not written: %w", ferr)
 	}
-	return errors.Join(err, ferr)
+	return errors.Join(err, serr, ferr)
+}
+
+// stoppedPhases are the phases of a sandbox that does not run, as
+// openshell sandbox get names them.
+var stoppedPhases = []string{"Stopped", "Stopping", "Completed", "Suspended"}
+
+// stopSandbox stops the agent's sandbox on OpenShell gateway g. OpenShell
+// refuses to stop a sandbox that is stopped already (the relay's unit
+// stops it when it stops), and knows none before set-credential made
+// it: after a refusal the sandbox's phase decides, and a sandbox
+// OpenShell does not answer for is an error unless the agent never had
+// one (its socket is not enabled).
+func (a *Admin) stopSandbox(name, g string) error {
+	sb := openshell.SandboxName(name)
+	if g == "" {
+		return fmt.Errorf("sandbox %s (its openshell.env does not name its OpenShell gateway)", sb)
+	}
+	if a.Run(nil, "openshell", "-g", g, "sandbox", "stop", sb) == nil {
+		return nil
+	}
+	out, err := a.output(nil, "openshell", "-g", g, "sandbox", "get", sb, "-o", "json")
+	if err != nil {
+		if !a.enabled("agent-openshell@" + name + ".socket") {
+			return nil
+		}
+		return fmt.Errorf("sandbox %s (OpenShell gateway %s did not stop it and does not say how it is: openshell -g %s sandbox stop %s)", sb, g, g, sb)
+	}
+	var got struct {
+		Phase string `json:"phase"`
+	}
+	json.Unmarshal(out, &got)
+	if slices.Contains(stoppedPhases, got.Phase) {
+		return nil
+	}
+	return fmt.Errorf("sandbox %s (OpenShell gateway %s did not stop it; it is %q: openshell -g %s sandbox stop %s)", sb, g, got.Phase, g, sb)
+}
+
+// Stopped reports whether the emergency stop is set, from the flag's
+// file (_control.yaml), for the agents' units (ExecCondition=, agent-admin
+// stopped). A flag that cannot be read, or does not say, is an error:
+// the caller then does not start an agent.
+func (a *Admin) Stopped() (*Control, error) {
+	b, err := os.ReadFile(a.Path(GatewayStop))
+	if err != nil {
+		return nil, fmt.Errorf("the emergency stop's flag cannot be read (%w): agent-admin release-all writes it", err)
+	}
+	var doc struct {
+		Control *struct {
+			Stopped *bool  `yaml:"stopped"`
+			By      string `yaml:"by"`
+			At      string `yaml:"at"`
+		} `yaml:"_control"`
+	}
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		return nil, fmt.Errorf("%s: %w: agent-admin release-all writes it again", a.Path(GatewayStop), err)
+	}
+	if doc.Control == nil || doc.Control.Stopped == nil {
+		return nil, fmt.Errorf("%s does not say whether the agents are stopped (_control.stopped): agent-admin release-all writes it again", a.Path(GatewayStop))
+	}
+	return &Control{Stopped: *doc.Control.Stopped, By: doc.Control.By, At: doc.Control.At}, nil
 }
 
 // writeStop writes the emergency stop's flag (data.mcp.agents._control).
@@ -1236,6 +1524,19 @@ func (a *Admin) ReleaseAll(by string) error {
 	}
 	if len(start) == 0 {
 		return nil
+	}
+	// A socket someone connected to during the stop tried its service,
+	// which the stop refused (ExecCondition=), until systemd's start limit
+	// failed both: forgotten here, or the first connection after the
+	// release would fail the socket again.
+	reset := []string{"reset-failed"}
+	for _, u := range start {
+		if svc, ok := strings.CutSuffix(u, ".socket"); ok {
+			reset = append(reset, u, svc+".service")
+		}
+	}
+	if len(reset) > 1 {
+		a.Run(nil, "systemctl", reset...)
 	}
 	return a.Run(nil, "systemctl", append([]string{"start"}, start...)...)
 }
