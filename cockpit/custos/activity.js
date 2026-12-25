@@ -231,8 +231,8 @@ function renderDetail(acts) {
         el("h3", null, "Started by"),
         chainView(chain),
         chain.length > 1
-            ? el("p", { class: "muted" }, "Each link is checked twice: the callee saw the caller by SO_PEERCRED, " +
-                 "and the gateway logged its agents__delegate call.")
+            ? el("p", { class: "muted" }, "The chain is as the agents recorded it (self-asserted): the page does not check it. " +
+                 "The gateway's audit records of the agents__delegate calls (Audit) confirm each link.")
             : null,
         a.reason ? el("p", null, el("span", { class: "muted" }, "Reason: "), a.reason) : null,
         responseView(a),

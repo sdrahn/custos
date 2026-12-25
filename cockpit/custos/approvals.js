@@ -18,10 +18,15 @@ function highlightedApproval() {
 }
 
 /* callOf finds the agent's call an approval is for, by approval id
- * (§4 calls[].approval_id), with its activity. */
-function callOf(approvalId) {
+ * (§4 calls[].approval_id), with its activity: among the activities of
+ * the agent the gateway says asked (the approval's principal), so that
+ * no other agent's account stands beside the call (security review
+ * before 1.0, C2). */
+function callOf(p) {
+    const sub = (p.principal || {}).sub || "";
     for (const a of state.activities) {
-        const c = (a.calls || []).find(c => c.approval_id === approvalId);
+        if ("agent-" + a.agent !== sub) continue;
+        const c = (a.calls || []).find(c => c.approval_id === p.id);
         if (c) return { activity: a, call: c };
     }
     return null;
@@ -42,6 +47,9 @@ async function decide(id, decision, scope, buttons) {
                 : ex && ex.status === 403
                     ? "You may not decide approval " + id + ": the gateway's approver rules do not name you."
                     : describeGatewayFailure(ex));
+        // The card stays as it is while the approval is pending: its
+        // buttons are for another try.
+        buttons.forEach(b => { b.disabled = false });
     }
     tabs.approvals.refresh();
 }
@@ -87,13 +95,13 @@ function suspicionView(c) {
         sus.length
             ? [el("p", null, el("span", { class: "badge badge-bad" }, "suspected prompt injection"), " ",
                   "What the model read before this call looks like instructions to it. Check that the call is what was asked for."),
-               el("ul", null, sus.map(s => el("li", null, el("span", { class: "mono" }, s.tool), " ", s.sign,
-                   s.quote ? [": ", el("q", { class: "mono" }, s.quote)] : null)))]
+               el("ul", null, sus.map(s => el("li", null, el("span", { class: "mono" }, visibleText(s.tool).text), " ", s.sign,
+                   s.quote ? [": ", el("q", { class: "mono" }, visibleText(s.quote).text), " ", hiddenMark(visibleText(s.quote))] : null)))]
             : null,
         pre.length ? el("p", { class: "muted" }, "What the model read before the call (the outputs of the activity's last calls):") : null,
         pre.map(o => el("details", { class: "preceding", open: sus.some(s => s.call_id === o.call_id) },
-            el("summary", null, el("span", { class: "mono" }, o.tool), " ", el("span", { class: "muted" }, "(" + o.call_id + ")")),
-            el("pre", null, o.excerpt))));
+            el("summary", null, el("span", { class: "mono" }, visibleText(o.tool).text), " ", el("span", { class: "muted" }, "(" + o.call_id + ")")),
+            hiddenMark(visibleText(o.excerpt)), el("pre", null, visibleText(o.excerpt).text))));
 }
 
 function agentHalf(p, found) {
@@ -118,45 +126,91 @@ function agentHalf(p, found) {
             : el("div", { class: "muted" }, "none"));
 }
 
+/* approvalCard is one pending approval's card. Its "waiting since" text
+ * is apart (wait), since it alone changes with time. */
+function approvalCard(p, focus) {
+    const found = callOf(p);
+    const buttons = [];
+    const actions = el("div", { class: "actions" });
+    (p.scopes || ["once"]).forEach((scope, i) => {
+        const b = el("button", { class: i === 0 ? null : "secondary", onclick: () => decide(p.id, "approve", scope, buttons) },
+                     scopeTitle(scope));
+        buttons.push(b);
+        actions.append(b);
+    });
+    const decline = el("button", { class: "danger", onclick: () => decide(p.id, "deny", "", buttons) }, "Decline");
+    buttons.push(decline);
+    actions.append(decline);
+    if (found) {
+        actions.append(el("button", { class: "link", onclick: () =>
+            cockpit.location.go(["activity", found.activity.agent, found.activity.id]) }, "Open activity"));
+    }
+    const since = (found && found.call.since) || p.created;
+    const agent = found ? found.activity.agent : (p.principal || {}).sub;
+    const tool = visibleText(p.server + "__" + p.name);
+    const wait = el("span", { class: "badge badge-waiting" });
+    const node = el("div", { class: "card approval" + (p.id === focus ? " highlight" : ""), id: "approval-" + p.id },
+        el("div", { class: "head" },
+           wait, el("span", { class: "mono" }, tool.text), hiddenMark(tool),
+           found && (found.call.suspected_injection || []).length
+               ? el("span", { class: "badge badge-bad", title: "See the agent's account" }, "suspected injection") : null,
+           el("span", { class: "muted", title: p.id }, agent + " · approval " + shortApproval(p.id) +
+              (p.expires ? " · times out at " + new Date(p.expires).toLocaleTimeString() : ""))),
+        el("div", { class: "halves" }, gatewayHalf(p), agentHalf(p, found)),
+        actions);
+    // What the card says, but for the time waited: a card is drawn anew
+    // only when this differs.
+    const shown = node.className + "\n" + node.innerHTML;
+    wait.textContent = since ? "Waiting " + relative(since).replace(/ ago$/, "") : "Waiting";
+    return { node, shown, wait };
+}
+
+/* renderApprovals shows the pending approvals, one card each, kept by
+ * approval id across the tab's refreshes: a card stays the element it is
+ * and where it is, a new one comes last, and one that is decided goes,
+ * so that the buttons do not move under the pointer with every refresh
+ * (every 2 s), and not at all without the decisions being held for a
+ * moment (holdDecisions; security review before 1.0, C5). */
+const approvalCards = new Map();
+let approvalsDrawn = false;
+
 function renderApprovals(pending) {
     const box = document.getElementById("approvals");
     const focus = highlightedApproval();
-    box.replaceChildren();
+    let changed = false;
+    for (const [id, card] of approvalCards) {
+        if (pending.some(p => p.id === id)) continue;
+        card.node.remove();
+        approvalCards.delete(id);
+        changed = true;
+    }
+    const none = box.querySelector(":scope > p.card");
     if (pending.length === 0) {
-        box.append(el("p", { class: "card muted" },
-                      focus ? "Approval " + focus + " is not pending (anymore)." : "Nothing to decide."));
-        return;
+        const text = focus ? "Approval " + focus + " is not pending (anymore)." : "Nothing to decide.";
+        if (none) none.textContent = text;
+        else box.append(el("p", { class: "card muted" }, text));
+    } else if (none) {
+        none.remove();
     }
     for (const p of pending) {
-        const found = callOf(p.id);
-        const buttons = [];
-        const actions = el("div", { class: "actions" });
-        (p.scopes || ["once"]).forEach((scope, i) => {
-            const b = el("button", { class: i === 0 ? null : "secondary", onclick: () => decide(p.id, "approve", scope, buttons) },
-                         scopeTitle(scope));
-            buttons.push(b);
-            actions.append(b);
-        });
-        const decline = el("button", { class: "danger", onclick: () => decide(p.id, "deny", "", buttons) }, "Decline");
-        buttons.push(decline);
-        actions.append(decline);
-        if (found) {
-            actions.append(el("button", { class: "link", onclick: () =>
-                cockpit.location.go(["activity", found.activity.agent, found.activity.id]) }, "Open activity"));
+        const fresh = approvalCard(p, focus);
+        const card = approvalCards.get(p.id);
+        if (!card) {
+            approvalCards.set(p.id, fresh);
+            box.append(fresh.node);
+            changed = true;
+        } else if (card.shown !== fresh.shown) {
+            // In place: the same element, with what it says now.
+            card.node.className = fresh.node.className;
+            card.node.replaceChildren(...fresh.node.childNodes);
+            Object.assign(card, { shown: fresh.shown, wait: fresh.wait });
+            changed = true;
+        } else {
+            card.wait.textContent = fresh.wait.textContent;
         }
-        const since = (found && found.call.since) || p.created;
-        const agent = found ? found.activity.agent : (p.principal || {}).sub;
-        box.append(el("div", { class: "card approval" + (p.id === focus ? " highlight" : ""), id: "approval-" + p.id },
-            el("div", { class: "head" },
-               el("span", { class: "badge badge-waiting" }, since ? "Waiting " + relative(since).replace(/ ago$/, "") : "Waiting"),
-               el("span", { class: "mono" }, p.server + "__" + p.name),
-               found && (found.call.suspected_injection || []).length
-                   ? el("span", { class: "badge badge-bad", title: "See the agent's account" }, "suspected injection") : null,
-               el("span", { class: "muted", title: p.id }, agent + " · approval " + shortApproval(p.id) +
-                  (p.expires ? " · times out at " + new Date(p.expires).toLocaleTimeString() : ""))),
-            el("div", { class: "halves" }, gatewayHalf(p), agentHalf(p, found)),
-            actions));
     }
+    if (changed && approvalsDrawn) holdDecisions(document.getElementById("tab-approvals"));
+    approvalsDrawn = true;
     const card = focus && document.getElementById("approval-" + focus);
     if (card && !card.dataset.scrolled) {
         card.dataset.scrolled = "1";
@@ -165,19 +219,23 @@ function renderApprovals(pending) {
 }
 
 /* renderDecided lists today's decisions from the agents' journal records
- * (approval.resolved, §10), as far as the person may read the journal. */
+ * (approval.resolved, §10), as far as the person may read the journal:
+ * the records of the agents' own units only (trusted records, §10), not
+ * what any local user wrote in an agent's name. */
 async function renderDecided() {
     const box = document.getElementById("decided");
-    let out;
+    let out = "";
     try {
-        out = await cockpit.spawn(["journalctl", "--no-pager", "--since", "today", "-o", "json",
-                                   "AGENT_EVENT=approval.resolved"], { err: "message" });
+        const matches = await agentRecordMatches("AGENT_EVENT=approval.resolved");
+        if (matches.length) {
+            out = await cockpit.spawn(["journalctl", "--no-pager", "--since", "today", "-o", "json", ...matches], { err: "message" });
+        }
     } catch {
         box.replaceChildren(el("p", { class: "muted" }, "Reading the journal needs access to it (systemd-journal or wheel)."));
         return;
     }
     const recs = out.split("\n").filter(Boolean).map(l => { try { return JSON.parse(l) } catch { return null } })
-        .filter(Boolean).reverse();
+        .filter(r => r && r.AGENT_EVENT === "approval.resolved" && byAgent(r)).reverse();
     box.replaceChildren(...(recs.length
         ? recs.map(r => el("div", { class: "decided" },
             stateBadge(r.AGENT_OUTCOME), el("span", { class: "mono" }, r.AGENT_TOOL),
@@ -223,6 +281,7 @@ async function renderDemotions() {
  * Hidden when the gateway has no reviews. Items are kept across the
  * tab's refreshes, so that a reason being typed stays. */
 const reviewItems = new Map();
+let reviewsDrawn = false;
 
 async function renderReviews() {
     const box = document.getElementById("reviews");
@@ -234,17 +293,29 @@ async function renderReviews() {
         return;
     }
     const open = (items || []).filter(r => !r.verdict);
-    for (const id of [...reviewItems.keys()]) {
-        if (!open.some(r => r.id === id)) reviewItems.delete(id);
+    if (!box.firstChild) {
+        box.append(el("h2", null, "To review"),
+            el("p", { class: "muted" }, "Calls that ran without an approval, which mcp-gateway asks you to review (a promoted task " +
+               "category's autonomous actions). \"Should not have run\" counts as an override and demotes the category; it needs a reason."));
+    }
+    // As the approvals: an item stays the element it is, with its reason
+    // and the focus; a new one comes last.
+    let changed = false;
+    for (const [id, node] of [...reviewItems]) {
+        if (open.some(r => r.id === id)) continue;
+        node.remove();
+        reviewItems.delete(id);
+        changed = true;
     }
     for (const r of open) {
-        if (!reviewItems.has(r.id)) reviewItems.set(r.id, reviewItem(r));
+        if (reviewItems.has(r.id)) continue;
+        reviewItems.set(r.id, reviewItem(r));
+        box.append(reviewItems.get(r.id));
+        changed = true;
     }
+    if (changed && reviewsDrawn) holdDecisions(document.getElementById("tab-approvals"));
+    reviewsDrawn = true;
     box.hidden = open.length === 0;
-    box.replaceChildren(el("h2", null, "To review"),
-        el("p", { class: "muted" }, "Calls that ran without an approval, which mcp-gateway asks you to review (a promoted task " +
-           "category's autonomous actions). \"Should not have run\" counts as an override and demotes the category; it needs a reason."),
-        ...open.map(r => reviewItems.get(r.id)));
 }
 
 function reviewItem(r) {
@@ -263,7 +334,10 @@ function reviewItem(r) {
             try {
                 await gateway.post("/v1/reviews/" + encodeURIComponent(r.id), { verdict: v, reason: reason.value.trim(), via: "cockpit" });
                 showError(null);
+                // Gone at once; what moves up into its place is held.
+                reviewItems.get(r.id).remove();
                 reviewItems.delete(r.id);
+                holdDecisions(document.getElementById("tab-approvals"));
             } catch (ex) {
                 let code = null;
                 try { code = JSON.parse(ex.body).code } catch { /* not the gateway's JSON */ }
@@ -281,13 +355,14 @@ function reviewItem(r) {
         return b;
     };
     const sub = (r.principal || {}).sub || "";
+    const tool = visibleText(r.server + "__" + r.name);
     return el("div", { class: "call review", id: "gw-review-" + r.id },
         el("div", { class: "head" },
-           el("strong", { class: "mono" }, r.server + "__" + r.name),
+           el("strong", { class: "mono" }, tool.text), hiddenMark(tool),
            el("span", { class: "muted" }, sub + (r.ran ? " · ran " + when(r.ran) : "")),
            r.outcome && r.outcome !== "ok" ? el("span", { class: "badge badge-bad" }, r.outcome) : null,
            el("span", { class: "muted", title: r.id, style: "margin-left:auto" }, "review " + shortApproval(r.id))),
-        r.args ? el("pre", null, JSON.stringify(r.args, null, 2)) : null,
+        r.args ? args(r.args) : null,
         el("div", { class: "actions" }, reason, verdict("ok", "Fine", "secondary"), verdict("incident", "Should not have run", "danger"), note));
 }
 

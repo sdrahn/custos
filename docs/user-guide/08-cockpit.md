@@ -161,7 +161,11 @@ scrolls. The sections:
   **Restart**, **Stop**/**Start**, **Logs** and **Delete…**. **Restart**
   restarts the agent's service, which ends its running activities.
   **Logs** opens Cockpit's *Logs* page for the agent's unit: the unit's
-  messages and the agent's own records ([chapter 10](10-monitoring-and-audit.md#journal));
+  messages and the agent's own records ([chapter 10](10-monitoring-and-audit.md#journal)).
+  The units are the agent's own, by its name and as systemd has them,
+  never units the agent names itself: for an agent that another host
+  implementation runs in a unit of its own, the page shows the unit it
+  names and offers no **Restart** or **Stop**;
 - **Autonomy mode**: advisory, supervised or bounded, one click each;
   and **Owners**, who may approve its calls besides the servers'
   approvers (**Save owners**, `agent-admin owners`);
@@ -304,7 +308,11 @@ not. **Records** lists the agents' journal records and the gateway's
 audit records about agents, filtered by agent, kind and text. The tab
 reads the journal when opened or refreshed, as far as the person may
 read it. Without access to the gateway's records it says so, and the
-approvers are missing.
+approvers are missing. Only records the journal itself attributes count,
+here and under *Decided today*: an agent's from its own unit, root's
+(`agent-admin`'s), the knowledge server's from its account and the
+gateway's from its unit. A record that a local user wrote with an
+agent's name in it is not shown.
 
 ## The emergency stop {#emergency-stop}
 
