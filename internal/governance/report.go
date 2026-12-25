@@ -147,7 +147,7 @@ func (g *Governor) SubmitReport(invID string, in ReportInput) (Report, error) {
 	cp := r
 	inv.act.Report = &cp
 	session := inv.session
-	g.publish(Event{Kind: EvReport, Session: session, Invocation: invID, Report: &cp})
+	g.publish(Event{Kind: EvReport, User: inv.user, Session: session, Invocation: invID, Report: &cp})
 	g.mu.Unlock()
 	verified := 0
 	for _, e := range r.Evidence {
@@ -228,6 +228,8 @@ func checkReport(in ReportInput) (Report, error) {
 // verification of the report's quotes.
 type toolResult struct {
 	callID, tool, text string
+	// signs are its fixed signs of a prompt injection (newResult).
+	signs []Suspicion
 }
 
 // keepResult keeps a result's strings for the verification, up to
@@ -235,18 +237,15 @@ type toolResult struct {
 func (in *invocation) keepResult(callID, tool string, result map[string]any) {
 	var parts []string
 	collectStrings(result, &parts)
-	text := normalize(strings.Join(parts, "\n"))
-	if in.resultBytes+len(text) > maxResultText {
-		text = text[:max(0, maxResultText-in.resultBytes)]
-	}
-	in.resultBytes += len(text)
-	in.results = append(in.results, toolResult{callID: callID, tool: tool, text: text})
+	r := newResult(callID, tool, strings.Join(parts, "\n"), maxResultText-in.resultBytes)
+	in.resultBytes += len(r.text)
+	in.results = append(in.results, r)
 }
 
 // verify finds the quote in the output of the tool: the newest call whose
 // output has it; otherwise the newest call of the tool, unverified.
 func (in *invocation) verify(tool, quote string) (callID string, ok bool) {
-	q := normalize(quote)
+	q := normalize(readable(quote)) // as the outputs are kept
 	for i := len(in.results) - 1; i >= 0; i-- {
 		r := in.results[i]
 		if r.tool != tool {

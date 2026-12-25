@@ -72,7 +72,7 @@ func TestPlaybookActivity(t *testing.T) {
 		}
 	}
 	for _, want := range []string{`Run the diagnostic playbook "updates"`, "1. zypp__list_updates: Pending updates.", "Look for: Security patches.",
-		"The host calls these tools for you", "The administrator adds: nginx in particular"} {
+		"The host calls these tools for you", "The caller adds: nginx in particular"} {
 		if !strings.Contains(sent, want) {
 			t.Errorf("the model was not given %q:\n%s", want, sent)
 		}

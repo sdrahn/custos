@@ -290,7 +290,9 @@ func (p *Playbook) Run(offered map[string]bool, unit string) []Step {
 
 // Prompt is what the model is given to run the playbook: its steps (the
 // optional ones only when offered, those that need a unit only with
-// one), the unit, what to look for, and the person's own words, if any.
+// one), the unit, what to look for, and the caller's own words, if any:
+// the caller may be an administrator, a supervisor, a schedule or
+// another agent, so they are not given as an administrator's.
 // The host makes the steps' calls itself before the model's first turn
 // (CONTRACT.md §14c), so the model reads their outputs rather than
 // having to issue the calls.
@@ -319,7 +321,7 @@ func (p *Playbook) Prompt(offered map[string]bool, unit, extra string) string {
 		"confident you are, the tool output each one rests on (quote it exactly), and a written remediation plan for " +
 		"the administrator. Change nothing yourself.\n")
 	if strings.TrimSpace(extra) != "" {
-		b.WriteString("\nThe administrator adds: " + strings.TrimSpace(extra) + "\n")
+		b.WriteString("\nThe caller adds: " + strings.TrimSpace(extra) + "\n")
 	}
 	return b.String()
 }
