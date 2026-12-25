@@ -44,7 +44,8 @@ jobs:
         run: |
           go run "$GOVULNCHECK" -format json ./... >vuln.json
           jq -r 'select(.finding != null) | select(.finding.trace[0].function != null) | .finding.osv' vuln.json | sort -u >found
-          grep -o '^GO-[0-9]*-[0-9]*' .github/vulncheck-known | sort -u >known
+          # An empty list is the usual state: grep finds nothing then.
+          { grep -o '^GO-[0-9]*-[0-9]*' .github/vulncheck-known || true; } | sort -u >known
           echo "Reachable: $(tr '\n' ' ' <found)"
           comm -12 found known | sed 's/^/known, accepted: /'
           comm -13 found known | sed 's/^/::warning::listed in .github\/vulncheck-known but no longer found: /'
