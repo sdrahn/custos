@@ -35,6 +35,7 @@ type env struct {
 	m   *testutil.Model
 	url string
 	hc  *http.Client
+	dir string // the agent's state directory
 }
 
 // newEnv starts an agent with a scripted model against a fake gateway,
@@ -95,7 +96,7 @@ interaction: {agui: true, client_tools: {allow: [confirm_window]}}
 	hc := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
 	}}}
-	return &env{t: t, gw: gw, l: l, log: log, m: m, url: "http://agent", hc: hc}
+	return &env{t: t, gw: gw, l: l, log: log, m: m, url: "http://agent", hc: hc, dir: dir}
 }
 
 func (e *env) do(method, path, caller string, body any) (*http.Response, []byte) {
