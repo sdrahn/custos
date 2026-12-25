@@ -425,7 +425,13 @@ since its promotion, in the last week, as the gateway recorded them
 them while there are at most 20 in the week, otherwise the newest
 unreviewed ones up to 20 reviews. A call reviewed on the gateway (below)
 is reviewed here too. One the gateway lists without an activity (the
-agent named none) is reviewed on the gateway only. `ok` says it was fine. `incident` says it should not have run:
+agent named none) is reviewed on the gateway only. An action marked
+`agent_only` is one only the agent recorded, which the gateway knows
+nothing of: such actions are listed besides the sample (the newest 20),
+and an `ok` on one counts as no review. The activity and call are the
+agent's to name; where it used the same for several calls, the verdict
+goes to the one still to review, or you say which with `--decision ID`
+(its `decision_id`). `ok` says it was fine. `incident` says it should not have run:
 it needs a reason, counts as an override in the
 [readiness](#readiness) (`reviewed`, `review_overrides`), and demotes
 the category at once. Each verdict is a `category.review` record with

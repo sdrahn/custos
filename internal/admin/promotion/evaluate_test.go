@@ -3,6 +3,9 @@ package promotion
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -43,7 +46,7 @@ func (j *fakeJournal) rec(at time.Time, event string, f map[string]string) {
 }
 
 func (j *fakeJournal) decision(at time.Time, id string, ok bool) {
-	msg, _ := json.Marshal(map[string]any{"msg": "mcp", "event": "mcp-approval", "id": id, "ok": ok, "by": "alice", "principal": "agent-patch-pilot",
+	msg, _ := json.Marshal(map[string]any{"audit": true, "msg": "mcp", "event": "mcp-approval", "id": id, "ok": ok, "by": "alice", "principal": "agent-patch-pilot",
 		"server": "zypp", "target": "install_patches"})
 	b, _ := json.Marshal(map[string]string{"MESSAGE": string(msg), "__REALTIME_TIMESTAMP": strconv.FormatInt(at.UnixMicro(), 10)})
 	j.gw = append(j.gw, string(b))
@@ -418,5 +421,97 @@ func TestHealthCheckOnlyFromSealedData(t *testing.T) {
 	d.Tampered = "an earlier version was put back: it is signed, but not the latest agent-admin wrote"
 	if why := demotionReason(a, d, "patch-errata", nil, readiness.Audit{}, th, a.Now()); !strings.Contains(why, "health_check_failed") || len(ran) != 1 {
 		t.Errorf("an earlier signed version: %q, ran %q", why, ran)
+	}
+}
+
+// trustedQuery says whether every group of journalctl's matches ("+"
+// between groups) has one of journald's trusted fields: the unit, or
+// root's _UID. A group without one returns what any local user wrote.
+func trustedQuery(args []string) bool {
+	trusted, groups := false, 0
+	for _, a := range append(args, "+") {
+		switch {
+		case a == "+":
+			if !trusted {
+				return false
+			}
+			trusted = false
+			groups++
+		case strings.HasPrefix(a, "_SYSTEMD_UNIT=") || a == "_UID=0":
+			trusted = true
+		}
+	}
+	return groups > 0
+}
+
+// The journal is asked for an agent's records by journald's trusted
+// fields, not by AGENT_NAME, which anyone can write: a local user's
+// records under the name are not read at all (security review before
+// 1.0, R3).
+func TestJournalIsReadByTrustedFields(t *testing.T) {
+	a, _, j, _ := promoted(t, "")
+	var asked [][]string
+	a.JournalJSON = func(args ...string) ([]byte, error) {
+		asked = append(asked, args)
+		return j.read(args...)
+	}
+	evaluate(t, a)
+	if _, err := Readiness(a, "patch-pilot"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReviewQueue(a, "patch-pilot"); err != nil {
+		t.Fatal(err)
+	}
+	want := "_SYSTEMD_UNIT=agent@patch-pilot.service AGENT_NAME=patch-pilot AGENT_CONTRACT=1 + " +
+		"_SYSTEMD_UNIT=agent-openshell@patch-pilot.service _UID=0 AGENT_NAME=patch-pilot AGENT_CONTRACT=1 + " +
+		"_UID=0 AGENT_NAME=patch-pilot AGENT_CONTRACT=1"
+	agents := 0
+	for _, args := range asked {
+		if !trustedQuery(args) {
+			t.Errorf("read by fields anyone can write: %q", args)
+		}
+		if slices.Contains(args, "AGENT_NAME=patch-pilot") {
+			agents++
+			if got := strings.Join(args, " "); got != want {
+				t.Errorf("the agent's records are read with\n%s, want\n%s", got, want)
+			}
+		}
+	}
+	// The evaluator, the readiness and the review queue each read them.
+	if agents != 3 {
+		t.Errorf("%d reads of the agent's records: %q", agents, asked)
+	}
+}
+
+// An agent whose records cannot be read (a journal someone filled, past
+// the bounds of a read) is reported as not evaluated, and the evaluator
+// goes on to the next (security review before 1.0, R3).
+func TestEvaluatorGoesOnPastAnUnreadableJournal(t *testing.T) {
+	a, _, j, _ := promoted(t, "")
+	// A second agent, evaluated before patch-pilot.
+	f := filepath.Join(t.TempDir(), "a.yaml")
+	os.WriteFile(f, []byte(strings.Replace(admintest.Yml, "name: patch-pilot", "name: aa-first", 1)), 0o644)
+	if err := a.Create("aa-first", f); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetPermissions("aa-first", strings.NewReader("- {server: zypp, tool: install_patches, category: patch-errata}\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Promote(a, "aa-first", "patch-errata", "alice", Promotion{Envelope: []byte(sat), Reason: "r", DespiteReadiness: true}); err != nil {
+		t.Fatal(err)
+	}
+	j.proposal(a.Now().Add(-time.Hour), "e-1", "a-1", false) // patch-pilot's, declined
+	a.JournalJSON = func(args ...string) ([]byte, error) {
+		if slices.Contains(args, "_SYSTEMD_UNIT=agent@aa-first.service") {
+			return nil, errors.New("journalctl: more than 256 MiB of records: not read")
+		}
+		return j.read(args...)
+	}
+	d, err := Evaluate(a)
+	if err == nil || !strings.Contains(err.Error(), "agent aa-first: not evaluated: reading agent aa-first's journal: journalctl: more than 256 MiB") {
+		t.Errorf("the unreadable agent is not reported: %v", err)
+	}
+	if len(d) != 1 || d[0].Agent != "patch-pilot" || mode(a, "patch-errata") != "supervised" {
+		t.Errorf("the next agent was not demoted: %v", d)
 	}
 }

@@ -17,44 +17,55 @@ import (
 
 func store(a *admin.Admin) knowledge.Store { return knowledge.Store{Dir: a.Path(knowledge.Dir)} }
 
+// Learning is a learning as agent-admin knowledge shows it: the entry,
+// and the digest of what it says (knowledge.Entry.Digest), which approve
+// takes back (--digest) so that the text approved is the text shown.
+type Learning struct {
+	knowledge.Entry
+	Digest string `json:"digest"`
+}
+
 // List is the learnings, oldest first, each with its state now (an
 // approval past its expiry is expired); with state, those in it only.
-func List(a *admin.Admin, state string) ([]knowledge.Entry, error) {
+// skipped says why each entry that cannot be read is not among them.
+func List(a *admin.Admin, state string) (list []Learning, skipped []error, err error) {
 	switch state {
 	case "", knowledge.Proposed, knowledge.Approved, knowledge.Rejected, knowledge.Expired:
 	default:
-		return nil, fmt.Errorf("--state %q: want proposed, approved, rejected or expired", state)
+		return nil, nil, fmt.Errorf("--state %q: want proposed, approved, rejected or expired", state)
 	}
-	all, err := store(a).List()
+	all, skipped, err := store(a).List()
 	if err != nil {
-		return nil, fmt.Errorf("reading the learnings: %w", err)
+		return nil, nil, fmt.Errorf("reading the learnings: %w", err)
 	}
-	out := []knowledge.Entry{}
+	out := []Learning{}
 	now := a.Now()
 	for _, e := range all {
 		e.State = e.Now(now)
 		if state == "" || e.State == state {
-			out = append(out, e)
+			out = append(out, Learning{e, e.Digest()})
 		}
 	}
-	return out, nil
+	return out, skipped, nil
 }
 
 // Show is one learning, with its state now.
-func Show(a *admin.Admin, id string) (knowledge.Entry, error) {
+func Show(a *admin.Admin, id string) (Learning, error) {
 	e, err := store(a).Get(id)
 	if err != nil {
-		return e, err
+		return Learning{Entry: e}, err
 	}
 	e.State = e.Now(a.Now())
-	return e, nil
+	return Learning{e, e.Digest()}, nil
 }
 
 // Approve lets agents find the learning for knowledge.Lifetime from now:
 // a proposed one, or one approved before (confirmed again, its expiry
-// renewed), or expired.
-func Approve(a *admin.Admin, id, by, reason string) error {
-	return decide(a, id, by, reason, knowledge.Approved, []string{knowledge.Proposed, knowledge.Approved, knowledge.Expired})
+// renewed), or expired. With digest (Learning.Digest, as show gave it)
+// it approves only that text: the entries' files are the server's
+// account's, and what is in one may have changed since it was shown.
+func Approve(a *admin.Admin, id, by, reason, digest string) error {
+	return decide(a, id, by, reason, digest, knowledge.Approved, []string{knowledge.Proposed, knowledge.Approved, knowledge.Expired})
 }
 
 // Reject keeps the learning from agents for good, with why.
@@ -62,20 +73,34 @@ func Reject(a *admin.Admin, id, by, reason string) error {
 	if strings.TrimSpace(reason) == "" {
 		return errors.New("reject: say why (--reason)")
 	}
-	return decide(a, id, by, reason, knowledge.Rejected, []string{knowledge.Proposed, knowledge.Approved, knowledge.Expired})
+	return decide(a, id, by, reason, "", knowledge.Rejected, []string{knowledge.Proposed, knowledge.Approved, knowledge.Expired})
 }
 
 // Expire takes an approval back: agents no longer find the learning
 // until a person approves it again.
 func Expire(a *admin.Admin, id, by, reason string) error {
-	return decide(a, id, by, reason, knowledge.Expired, []string{knowledge.Approved})
+	return decide(a, id, by, reason, "", knowledge.Expired, []string{knowledge.Approved})
 }
 
-func decide(a *admin.Admin, id, by, reason, to string, from []string) error {
+// decide records a person's decision on the entry as it is read here,
+// once: what is written back and what the record's digest names is that
+// text, whatever is put in the file meanwhile.
+func decide(a *admin.Admin, id, by, reason, digest, to string, from []string) error {
 	s := store(a)
 	e, err := s.Get(id)
 	if err != nil {
 		return err
+	}
+	sum := e.Digest()
+	if digest != "" && !strings.EqualFold(strings.TrimSpace(digest), sum) {
+		return fmt.Errorf("learning %s is not what --digest names: it changed since it was shown (now %s); look at it again (agent-admin knowledge show %s)", id, sum, id)
+	}
+	if to == knowledge.Approved {
+		// Only what a proposal may hold is approved: the file is the
+		// server's account's, and need not have come through propose.
+		if err := knowledge.Check(e.Text, e.AppliesTo, e.Sources); err != nil {
+			return fmt.Errorf("learning %s cannot be approved: %w", id, err)
+		}
 	}
 	now := a.Now().UTC()
 	cur := e.Now(now)
@@ -87,7 +112,7 @@ func decide(a *admin.Admin, id, by, reason, to string, from []string) error {
 		return fmt.Errorf("learning %s is %s: it cannot be %s", id, cur, to)
 	}
 	e.State, e.DecidedBy, e.Decided, e.Reason = to, by, &now, strings.TrimSpace(reason)
-	event, fields := journal.KnowledgeDecided, journal.Fields{"KNOWLEDGE": id, "BY": by, "DECISION": to}
+	event, fields := journal.KnowledgeDecided, journal.Fields{"KNOWLEDGE": id, "BY": by, "DECISION": to, "KNOWLEDGE_SHA256": sum}
 	switch to {
 	case knowledge.Approved:
 		exp := now.Add(knowledge.Lifetime)

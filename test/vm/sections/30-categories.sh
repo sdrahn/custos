@@ -48,8 +48,15 @@ act=$(agent-admin review t1 patch-errata | jq -r '.categories["patch-errata"].pe
 # the action has the gateway's decision id, and so has root's review.
 check "the action to review is the gateway's record of it (a decision id)" bash -c \
 	"agent-admin review t1 patch-errata | jq -e '.categories[\"patch-errata\"].pending[-1].decision_id | length > 0' >/dev/null"
+# A verdict is for one call, by the gateway's decision id (the activity
+# and call are the agent's to name).
+dec=$(agent-admin review t1 patch-errata | jq -r '.categories["patch-errata"].pending[-1].decision_id // empty')
 # shellcheck disable=SC2086 # activity and call
-check "review: ok keeps the category bounded" bash -c "agent-admin review t1 patch-errata $act ok >/dev/null && agent-admin show t1 | jq -e '.agents.t1.categories[\"patch-errata\"].mode == \"bounded\"' >/dev/null"
+check "review: another decision id than the action's is refused" bash -c "! agent-admin review t1 patch-errata $act ok --decision d-no-such >/dev/null 2>&1"
+# shellcheck disable=SC2086 # activity and call
+check "review: ok keeps the category bounded" bash -c "agent-admin review t1 patch-errata $act ok --decision '$dec' >/dev/null && agent-admin show t1 | jq -e '.agents.t1.categories[\"patch-errata\"].mode == \"bounded\"' >/dev/null"
+check "review: the reviewed call is no longer to review" eventually 10 bash -c \
+	"agent-admin review t1 patch-errata | jq -e '.categories[\"patch-errata\"].pending | map(select(.decision_id == \"$dec\")) | length == 0' >/dev/null"
 # The ids are the agent's: one that looks like an option is no help
 # request that exits 0, and no activity id (security review before 1.0, R1).
 check "review: -h among the arguments is an error, not the help" bash -c \
