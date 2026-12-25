@@ -46,50 +46,95 @@ func Handler(upstream *url.URL, secret string) http.Handler {
 	})
 }
 
+// MaxLine is the longest line of the log stream that is read as a
+// record, in bytes. A record is far shorter: a diagnosis report, its
+// largest field, has at most 64 KiB.
+const MaxLine = 1 << 20
+
 // Bridge reads the agent's log stream (JSON lines, CONTRACT.md §10)
 // and writes each record of contract 1 to log. Other lines (OpenShell's
 // own, the agent's plain output) are skipped. A stream may prefix lines
 // (a timestamp, the sandbox name): the record is the JSON object from
 // the first '{'. It returns the number of records written.
 func Bridge(r io.Reader, name string, log journal.Logger) (int, error) {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	return BridgeSkipping(r, name, log, nil)
+}
+
+// BridgeSkipping is Bridge, and tells skipped (if not nil) of each line
+// longer than MaxLine, with its length. Such a line is no record and is
+// passed over, to its end: the sandbox writes the stream, and one long
+// line must not end the records of everything after it (security review
+// before 1.0, I3).
+func BridgeSkipping(r io.Reader, name string, log journal.Logger, skipped func(size int)) (int, error) {
+	br := bufio.NewReaderSize(r, 64<<10)
 	n := 0
-	for sc.Scan() {
-		line := sc.Text()
-		i := strings.IndexByte(line, '{')
-		if i < 0 {
-			continue
-		}
-		var m map[string]any
-		if json.Unmarshal([]byte(line[i:]), &m) != nil {
-			continue
-		}
-		if m["contract"] != "1" || m["name"] != name {
-			continue
-		}
-		// Only what an agent host writes: the relay writes as root, and
-		// root's records of agent-admin's events (reviews, feedback,
-		// permissions, stops) are trusted (security review H1).
-		event, _ := m["event"].(string)
-		if !journal.HostEvents[event] {
-			continue
-		}
-		msg, _ := m["message"].(string)
-		f := journal.Fields{}
-		for k, v := range m {
-			switch k {
-			case "contract", "name", "event", "message", "message_id":
-				continue
+	var line []byte
+	for {
+		line = line[:0]
+		size := 0
+		var err error
+		for {
+			var part []byte
+			part, err = br.ReadSlice('\n')
+			size += len(part)
+			if size <= MaxLine {
+				line = append(line, part...)
 			}
-			s, ok := v.(string)
-			if !ok || !journal.ValidField(strings.ToUpper(k)) || k != strings.ToLower(k) {
-				continue
+			if err != bufio.ErrBufferFull {
+				break
 			}
-			f[strings.ToUpper(k)] = s
 		}
-		log.Log(event, msg, f)
-		n++
+		switch {
+		case size > MaxLine:
+			if skipped != nil {
+				skipped(size)
+			}
+		case record(line, name, log):
+			n++
+		}
+		if err == io.EOF {
+			return n, nil
+		}
+		if err != nil {
+			return n, err
+		}
 	}
-	return n, sc.Err()
+}
+
+// record writes the line's record to log, if it is one of the agent's.
+func record(b []byte, name string, log journal.Logger) bool {
+	line := string(b)
+	i := strings.IndexByte(line, '{')
+	if i < 0 {
+		return false
+	}
+	var m map[string]any
+	if json.Unmarshal([]byte(line[i:]), &m) != nil {
+		return false
+	}
+	if m["contract"] != "1" || m["name"] != name {
+		return false
+	}
+	// Only what an agent host writes: the relay writes as root, and
+	// root's records of agent-admin's events (reviews, feedback,
+	// permissions, stops) are trusted (security review H1).
+	event, _ := m["event"].(string)
+	if !journal.HostEvents[event] {
+		return false
+	}
+	msg, _ := m["message"].(string)
+	f := journal.Fields{}
+	for k, v := range m {
+		switch k {
+		case "contract", "name", "event", "message", "message_id":
+			continue
+		}
+		s, ok := v.(string)
+		if !ok || !journal.ValidField(strings.ToUpper(k)) || k != strings.ToLower(k) {
+			continue
+		}
+		f[strings.ToUpper(k)] = s
+	}
+	log.Log(event, msg, f)
+	return true
 }

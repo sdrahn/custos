@@ -175,3 +175,102 @@ func TestReviewQueueFromTheGateway(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// An agent that sends a reviewed call's progress token again gets the new
+// call listed, and the verdict goes to one call the gateway let through,
+// by its decision id (security review before 1.0, I2).
+func TestReviewOfAReusedToken(t *testing.T) {
+	a, mem, j, _ := promoted(t, "")
+	at := a.Now().Add(-5 * time.Hour)
+	j.result(at, map[string]any{"outcome": "ok", "decision_id": "d-1", "progress_token": "custos:e-1/c1"})
+	if err := Review(a, "patch-pilot", "patch-errata", "e-1", "c1", "ok", "alice", ""); err != nil {
+		t.Fatal(err)
+	}
+	feed(j, mem, at.Add(time.Hour))
+	// The same token on a later call.
+	j.result(at.Add(2*time.Hour), map[string]any{"outcome": "ok", "decision_id": "d-2", "progress_token": "custos:e-1/c1"})
+	q, err := ReviewQueue(a, "patch-pilot", "patch-errata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pe := q.Categories["patch-errata"]; pe.Actions != 2 || pe.Reviewed != 1 || len(pe.Pending) != 1 || pe.Pending[0].Decision != "d-2" {
+		t.Fatalf("the later call is not to review: %+v", pe)
+	}
+	// One of the two is still to review: the verdict is for that one.
+	if err := Review(a, "patch-pilot", "patch-errata", "e-1", "c1", "incident", "bob", "not that host"); err != nil {
+		t.Fatal(err)
+	}
+	if r := mem.Events(journal.CategoryReview); len(r) != 1 || r[0].Fields["DECISION_ID"] != "d-2" || r[0].Fields["VERDICT"] != "incident" {
+		t.Fatalf("record %+v", r)
+	}
+	feed(j, mem, at.Add(3*time.Hour))
+	// Two more, both to review: root says which.
+	j.result(at.Add(4*time.Hour), map[string]any{"outcome": "ok", "decision_id": "d-3", "progress_token": "custos:e-1/c1"})
+	j.result(at.Add(4*time.Hour+time.Minute), map[string]any{"outcome": "ok", "decision_id": "d-4", "progress_token": "custos:e-1/c1"})
+	err = Review(a, "patch-pilot", "patch-errata", "e-1", "c1", "ok", "alice", "")
+	if err == nil || !strings.Contains(err.Error(), "--decision ID") || !strings.Contains(err.Error(), "d-3") || !strings.Contains(err.Error(), "d-4") {
+		t.Fatalf("two calls under one token: %v", err)
+	}
+	if err := ReviewDecision(a, "patch-pilot", "patch-errata", "e-1", "c1", "d-3", "ok", "alice", ""); err != nil {
+		t.Fatal(err)
+	}
+	if r := mem.Events(journal.CategoryReview); len(r) != 1 || r[0].Fields["DECISION_ID"] != "d-3" {
+		t.Fatalf("record %+v", r)
+	}
+	for id, says := range map[string]string{"d-9": "with the decision id d-9", "--help": "is not a decision id"} {
+		if err := ReviewDecision(a, "patch-pilot", "patch-errata", "e-1", "c1", id, "ok", "alice", ""); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("decision %q: %v", id, err)
+		}
+	}
+}
+
+// Actions only the agent recorded are marked, and so is root's verdict
+// on one; they push no call of the gateway's out of the sample, and an
+// "ok" on one is no review in the readiness (security review before 1.0,
+// I2 and R2).
+func TestAgentOnlyActionsAreMarked(t *testing.T) {
+	a, mem, j, _ := promoted(t, "")
+	at := a.Now().Add(-5 * time.Hour)
+	j.result(at, map[string]any{"outcome": "ok", "decision_id": "d-real", "progress_token": "custos:e-real/c1"})
+	for i := 0; i < 25; i++ {
+		j.autonomous(at.Add(time.Hour+time.Duration(i)*time.Minute), "x-"+string(rune('a'+i)), "ok")
+	}
+	q, err := ReviewQueue(a, "patch-pilot", "patch-errata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pe := q.Categories["patch-errata"]
+	if pe.Actions != 26 || pe.AgentOnly != 25 || len(pe.Pending) != 21 || pe.Pending[0].Decision != "d-real" || pe.Pending[0].AgentOnly || !pe.Pending[1].AgentOnly {
+		t.Fatalf("queue: %d actions, %d the agent's alone, %d pending, first %+v", pe.Actions, pe.AgentOnly, len(pe.Pending), pe.Pending[0])
+	}
+	b, _ := json.Marshal(pe.Pending[1])
+	if !strings.Contains(string(b), `"agent_only":true`) {
+		t.Errorf("an agent's action as JSON: %s", b)
+	}
+	if err := Review(a, "patch-pilot", "patch-errata", "x-y", "c1", "ok", "alice", ""); err != nil {
+		t.Fatal(err)
+	}
+	r := mem.Events(journal.CategoryReview)
+	if len(r) != 1 || r[0].Fields["RECORDED_BY"] != "agent" || r[0].Fields["DECISION_ID"] != "" {
+		t.Fatalf("record %+v", r)
+	}
+	feed(j, mem, a.Now().Add(-time.Hour))
+	rep, err := Readiness(a, "patch-pilot", "patch-errata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := rep.Categories["patch-errata"]; m.Reviewed != 0 {
+		t.Errorf("the review of an agent's own action counts: %+v", m)
+	}
+	// The gateway's call's review has no such mark, and counts.
+	if err := Review(a, "patch-pilot", "patch-errata", "e-real", "c1", "ok", "alice", ""); err != nil {
+		t.Fatal(err)
+	}
+	if r := mem.Events(journal.CategoryReview); len(r) != 1 || r[0].Fields["RECORDED_BY"] != "" || r[0].Fields["DECISION_ID"] != "d-real" {
+		t.Fatalf("record %+v", r)
+	}
+	feed(j, mem, a.Now().Add(-time.Hour))
+	if rep, _ := Readiness(a, "patch-pilot", "patch-errata"); rep.Categories["patch-errata"].Reviewed != 1 {
+		t.Errorf("the review of the gateway's call: %+v", rep.Categories["patch-errata"])
+	}
+}

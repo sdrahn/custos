@@ -269,7 +269,7 @@ func readinessJournal(n int, declined int, start time.Time) func(args ...string)
 			line(map[string]any{"AGENT_EVENT": "tool.call", "AGENT_INVOCATION": inv, "AGENT_CALL_ID": "c1", "AGENT_TOOL": "zypp__install_patches", "AGENT_ARGS_SHA256": "x", "__REALTIME_TIMESTAMP": us(at)}),
 			line(map[string]any{"AGENT_EVENT": "approval.pending", "AGENT_INVOCATION": inv, "AGENT_CALL_ID": "c1", "AGENT_TOOL": "zypp__install_patches", "AGENT_APPROVAL_ID": id, "__REALTIME_TIMESTAMP": us(at.Add(time.Second))}),
 			line(map[string]any{"AGENT_EVENT": "tool.result", "AGENT_INVOCATION": inv, "AGENT_CALL_ID": "c1", "AGENT_OUTCOME": "ok", "__REALTIME_TIMESTAMP": us(at.Add(2 * time.Minute))}))
-		msg, _ := json.Marshal(map[string]any{"msg": "mcp", "event": "mcp-approval", "id": id, "ok": i >= declined, "by": "alice", "principal": "agent-patch-pilot"})
+		msg, _ := json.Marshal(map[string]any{"audit": true, "msg": "mcp", "event": "mcp-approval", "id": id, "ok": i >= declined, "by": "alice", "principal": "agent-patch-pilot"})
 		gw = append(gw, gwLine(map[string]any{"MESSAGE": string(msg), "__REALTIME_TIMESTAMP": us(at.Add(time.Minute))}))
 	}
 	return func(args ...string) ([]byte, error) {

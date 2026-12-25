@@ -131,8 +131,9 @@ var help = sortedHelp([]helpGroup{
 		{"review NAME [CATEGORY]", []string{
 			"The autonomous actions of promoted categories still to be reviewed, as JSON.",
 		}},
-		{"review NAME CATEGORY ACTIVITY CALL ok|incident [--reason TEXT]", []string{
+		{"review NAME CATEGORY ACTIVITY CALL ok|incident [--reason TEXT] [--decision ID]", []string{
 			"An approver's verdict on one action. incident (it should not have run) demotes the category.",
+			"--decision names the call by the gateway's decision id, where several ran under one activity and call.",
 		}},
 		{"feedback NAME ACTIVITY [--hypothesis ID=confirmed|rejected|unsure…] [--plan useful|not_useful] [--executed] [--comment TEXT]", []string{
 			"Feedback on an activity's diagnosis report (CONTRACT.md §4a).",
@@ -143,8 +144,9 @@ var help = sortedHelp([]helpGroup{
 			"The learnings a learner proposed through the gateway's server knowledge, with their state, as JSON.",
 		}},
 		{"knowledge show ID", []string{"One learning, with the activities and feedback it rests on, as JSON."}},
-		{"knowledge approve ID [--reason TEXT]", []string{
+		{"knowledge approve ID [--reason TEXT] [--digest HEX]", []string{
 			"Let agents find the learning (knowledge__search) for 90 days. Approving it again renews them.",
+			"With --digest (the learning's digest as show gave it), only the text that was shown is approved.",
 		}},
 		{"knowledge reject ID --reason TEXT", []string{"Keep the learning from agents for good."}},
 		{"knowledge expire ID [--reason TEXT]", []string{"Take an approval back: agents no longer find the learning."}},

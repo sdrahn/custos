@@ -2,6 +2,7 @@ package promotion
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,7 +18,10 @@ func TestFeedback(t *testing.T) {
 	a.Journal = func(string) journal.Logger { return mem }
 	report := `{"kind":"diagnosis","hypotheses":[{"id":"h1"},{"id":"h2"}]}`
 	a.JournalJSON = func(args ...string) ([]byte, error) {
-		if strings.Join(args, " ") == "AGENT_NAME=hc AGENT_EVENT=diagnosis.report AGENT_INVOCATION=e-1" {
+		// Asked for by the agent's unit, or its OpenShell relay's: not by
+		// the name alone, which anyone can write (R3).
+		if strings.Join(args, " ") == "_SYSTEMD_UNIT=agent@hc.service AGENT_NAME=hc AGENT_EVENT=diagnosis.report AGENT_INVOCATION=e-1 + "+
+			"_SYSTEMD_UNIT=agent-openshell@hc.service _UID=0 AGENT_NAME=hc AGENT_EVENT=diagnosis.report AGENT_INVOCATION=e-1" {
 			b, _ := json.Marshal(map[string]string{"AGENT_REPORT": report, "AGENT_NAME": "hc", "SYSLOG_IDENTIFIER": "agent-hc",
 				"_UID": "981", "_SYSTEMD_UNIT": "agent@hc.service"})
 			return b, nil
@@ -77,15 +81,15 @@ func TestFeedbackOnTheAgentsOwnReport(t *testing.T) {
 	}
 	forged := `{"kind":"diagnosis","hypotheses":[{"id":"h9"}]}`
 	a.JournalJSON = func(args ...string) ([]byte, error) {
-		switch strings.Join(args, " ") {
-		case "AGENT_NAME=hc AGENT_EVENT=diagnosis.report AGENT_INVOCATION=e-1":
+		switch {
+		case slices.Contains(args, "AGENT_INVOCATION=e-1"):
 			return []byte(strings.Join([]string{
 				line(`{"kind":"diagnosis","hypotheses":[{"id":"h1"}]}`, map[string]string{"_UID": "981", "_SYSTEMD_UNIT": "agent@hc.service"}),
 				line(forged, map[string]string{"_UID": "1000", "_SYSTEMD_UNIT": "session-3.scope"}),
 				line(forged, map[string]string{"_UID": "0", "_SYSTEMD_UNIT": "sshd.service"}),
 				line(forged, nil),
 			}, "\n")), nil
-		case "AGENT_NAME=hc AGENT_EVENT=diagnosis.report AGENT_INVOCATION=e-2":
+		case slices.Contains(args, "AGENT_INVOCATION=e-2"):
 			return []byte(line(forged, map[string]string{"_UID": "1000", "_SYSTEMD_UNIT": "session-3.scope"})), nil
 		}
 		return nil, nil
