@@ -129,7 +129,7 @@ const cockpit_path = u => (new URL(u).hash.replace(/^#\/?/, "").split("/")[0]);
     check(await effect("systemd__restart_unit") === "allowed, no approval", "bounded: autonomous changes run without approval");
     await page.click("#agent-detail button:text-is('Restart')");
     await page.waitForTimeout(300);
-    const restarted = await spawned("systemctl restart agent@patch-pilot.service");
+    const restarted = await spawned("systemctl restart -- agent@patch-pilot.service");
     check(restarted.length === 1 && restarted[0][4] === "require", "restart restarts the agent's service through the root bridge");
     await page.click("#agent-detail button:has-text('Logs')");
     const jumps = (await calls()).filter(c => c[0] === "jump");
@@ -202,8 +202,8 @@ const cockpit_path = u => (new URL(u).hash.replace(/^#\/?/, "").split("/")[0]);
     check(stored["patch-pilot.model-key"] === "sk-new-value" && stored["disk-watch.model-key"] === "sk-new-value" &&
           (await spawned("agent-admin set-credential patch-pilot model-key")).every(c => c[4] === "require"),
           "set-credential stores it for each agent through the root bridge, the secret on stdin");
-    check((await spawned("systemctl try-restart agent@patch-pilot.service")).length === 1 &&
-          (await spawned("systemctl try-restart agent@disk-watch.service")).length === 1, "the agents that run are restarted");
+    check((await spawned("systemctl try-restart -- agent@patch-pilot.service")).length === 1 &&
+          (await spawned("systemctl try-restart -- agent@disk-watch.service")).length === 1, "the agents that run are restarted");
     check(await page.$eval("#credentials input[name=secret]", e => e.value) === "", "the page keeps no secret");
     await page.waitForFunction(() => !document.querySelector("#agent-row-patch-pilot").textContent.includes("credential missing"));
     check(true, "stored, it is no longer missing");
@@ -230,7 +230,7 @@ const cockpit_path = u => (new URL(u).hash.replace(/^#\/?/, "").split("/")[0]);
           evs.includes("playbook service-health") && evs.includes("The unit {unit} failed."), "the events with their units, interval and playbook");
     await page.click("#agent-detail button:has-text('Disable')");
     await page.waitForSelector("#agent-detail button:has-text('Enable')");
-    const dis = await spawned("systemctl disable --now agent-schedule@triage_morning-check.timer");
+    const dis = await spawned("systemctl disable --now -- agent-schedule@triage_morning-check.timer");
     check(dis.length === 1 && dis[0][4] === "require", "a schedule is disabled with systemctl through the root bridge");
 
     await page.click("#agent-row-old-agent button");
@@ -238,7 +238,7 @@ const cockpit_path = u => (new URL(u).hash.replace(/^#\/?/, "").split("/")[0]);
     check(await page.$eval("#agent-detail button:text-is('Restart')", b => b.hidden), "a stopped agent offers Start, not Restart");
     await page.click("#agent-detail button:text-is('Start')");
     await page.waitForTimeout(300);
-    check((await spawned("systemctl start agent@old-agent.socket")).length === 1, "a stopped agent is started by its socket");
+    check((await spawned("systemctl start -- agent@old-agent.socket")).length === 1, "a stopped agent is started by its socket");
 
     // A stopped OpenShell agent: its relay's socket, which the page finds
     // from systemd since the agent cannot say.
@@ -246,7 +246,7 @@ const cockpit_path = u => (new URL(u).hash.replace(/^#\/?/, "").split("/")[0]);
     await page.waitForSelector("#agent-detail button:text-is('Start')");
     await page.click("#agent-detail button:text-is('Start')");
     await page.waitForTimeout(300);
-    check((await spawned("systemctl start agent-openshell@sandboxed.socket")).length === 1,
+    check((await spawned("systemctl start -- agent-openshell@sandboxed.socket")).length === 1,
           "a stopped OpenShell agent is started by its relay's socket");
 
     // Stop stops an OpenShell agent's socket too, or the next request
@@ -255,7 +255,7 @@ const cockpit_path = u => (new URL(u).hash.replace(/^#\/?/, "").split("/")[0]);
     await page.waitForSelector("#agent-detail button:text-is('Stop')");
     await page.click("#agent-detail button:text-is('Stop')");
     await page.waitForTimeout(300);
-    check((await spawned("systemctl stop agent-openshell@triage.socket agent-openshell@triage.service")).length === 1,
+    check((await spawned("systemctl stop -- agent-openshell@triage.socket agent-openshell@triage.service")).length === 1,
           "Stop stops an OpenShell agent's socket and service");
 
     // Task categories (§6a): a promoted category runs without approval
@@ -1406,6 +1406,270 @@ const cockpit_path = u => (new URL(u).hash.replace(/^#\/?/, "").split("/")[0]);
     await page.goto(url + "#/learnings");
     await page.waitForFunction(() => document.querySelector("#learnings").textContent.includes("No learnings"));
     check(true, "no learnings: says where they come from");
+
+
+    // The security review before 1.0, the page's part (C1–C8).
+
+    // C1: what the root bridge stops, starts and restarts is the agent's
+    // own units, by its name and systemd, whatever units the agent's
+    // status names.
+    const asRoot = async () => (await calls()).filter(c => c[0] === "spawn" && c[4] === "require" && c[1].startsWith("systemctl ")).map(c => c[1]);
+    const lying = lc => url + "?lifecycle=" + encodeURIComponent(JSON.stringify(lc)) + "#/agents/patch-pilot";
+    for (const lc of [
+        { kind: "systemd", service: "custos-demote.timer", socket: "mcp-gateway.service" },
+        { kind: "systemd", service: "poweroff.target" },
+        { kind: "systemd", service: "--host=x", socket: "--host=x" },
+        { kind: "systemd", service: "agent@other.service", socket: "agent@other.socket" },
+        { kind: "openshell", service: "agent-openshell@triage.service" },
+    ]) {
+        await page.goto(lying(lc));
+        await page.waitForSelector("#agent-detail button:text-is('Restart')");
+        await page.click("#agent-detail button:text-is('Restart')");
+        await page.waitForFunction(() => window.__calls.some(c => c[1].startsWith("systemctl restart")));
+        await page.waitForSelector("#agent-detail button:text-is('Stop'):not([disabled])");
+        await page.click("#agent-detail button:text-is('Stop')");
+        await page.waitForFunction(() => window.__calls.some(c => c[1].startsWith("systemctl stop")));
+        const ran = await asRoot();
+        check(JSON.stringify(ran) === JSON.stringify(["systemctl restart -- agent@patch-pilot.service",
+                                                      "systemctl stop -- agent@patch-pilot.socket agent@patch-pilot.service"]),
+              "an agent that names " + lc.service + " as its unit: Restart and Stop run on its own units only (" + ran.join("; ") + ")");
+        check(!(await page.textContent("#agent-detail .toolbar")).includes(lc.service) || lc.service === "agent@patch-pilot.service",
+              "and the units shown are its own");
+    }
+    await page.goto(lying({ kind: "systemd", service: "agent@other.service" }));
+    await page.waitForSelector("#credential-model-key button:text-is('Set')");
+    await page.click("#credential-model-key button:text-is('Set')");
+    await page.fill("#credentials input[name=secret]", "sk-new-value");
+    await page.click("#credentials button:text-is('Store')");
+    await page.waitForFunction(() => document.querySelector("#credentials .credentials-edit .actions").textContent.includes("Stored model-key"));
+    check(JSON.stringify(await asRoot()) === JSON.stringify(["systemctl try-restart -- agent@patch-pilot.service"]),
+          "a stored credential restarts the agent's own service, not the one its status names");
+    // A systemd host that is not socket-activated (§3): systemd says so.
+    await page.goto(url + "?nosocket#/agents/patch-pilot");
+    await page.waitForSelector("#agent-detail button:text-is('Stop')");
+    await page.click("#agent-detail button:text-is('Stop')");
+    await page.waitForFunction(() => window.__calls.some(c => c[1].startsWith("systemctl stop")));
+    check(JSON.stringify(await asRoot()) === JSON.stringify(["systemctl stop -- agent@patch-pilot.service"]),
+          "a host that is not socket-activated is stopped by its service, as systemd has it");
+    // Another host's agent, run by a unit of its own: the page says what
+    // it names and runs nothing on it.
+    await page.goto(url + "?secondhost#/agents/mock");
+    await page.waitForFunction(() => document.querySelector("#agent-detail") && document.querySelector("#agent-detail").textContent.includes("custos-test/second-host"));
+    const mock = await page.textContent("#agent-detail .toolbar");
+    check(mock.includes("by its own account: custos-second-host-mock.service") && !mock.includes("agent@mock."),
+          "another host's agent: the unit it names is shown as its own account, and none is made up");
+    check(await page.isDisabled("#agent-detail button:text-is('Stop')") && await page.isDisabled("#agent-detail button:text-is('Restart')") &&
+          (await asRoot()).length === 0, "and the page offers no Stop or Restart of a unit only the agent names");
+    // A schedule's name is the agent's own statement too.
+    await page.goto(url + "?schedule=" + encodeURIComponent("x.timer --now") + "#/agents/triage");
+    await page.waitForFunction(() => [...document.querySelectorAll("#agent-detail .call strong")].some(e => e.textContent === "x.timer --now"));
+    check(await page.evaluate(() => [...document.querySelectorAll("#agent-detail .call")].find(c => c.querySelector("strong") &&
+              c.querySelector("strong").textContent === "x.timer --now").querySelector("button").disabled) &&
+          !(await calls()).some(c => c[0] === "spawn" && c[1].includes("x.timer")),
+          "a schedule whose name no configuration allows makes no unit name");
+
+    // C2: an activity is its socket's agent's, whatever it says itself.
+    await page.goto(url + "?steer#/activity/patch-pilot/e-bad1");
+    await page.waitForSelector("#activity-patch-pilot-e-bad1");
+    await page.waitForSelector("#report .report-feedback");
+    check(await page.$("#activity-triage-e-bad1") === null && (await page.textContent("#activity-detail h2")) === "patch-pilot",
+          "an activity patch-pilot serves as triage's is listed as patch-pilot's");
+    await page.selectOption("#report select[name=h-h1]", "confirmed");
+    await page.click("#report .report-feedback button[type=submit]");
+    await page.waitForFunction(() => document.querySelector("#report .report-feedback").textContent.includes("Recorded"));
+    const steered = (await calls()).filter(c => c[0] === "spawn" && c[1].startsWith("agent-admin feedback")).map(c => c[1]);
+    check(JSON.stringify(steered) === JSON.stringify(["agent-admin feedback --hypothesis h1=confirmed -- patch-pilot e-bad1"]),
+          "and feedback on it is recorded for patch-pilot (" + steered.join("; ") + ")");
+    await page.goto(url + "?steer&reload#/approvals/a-77");
+    await page.waitForSelector("#approval-a-77");
+    const a77 = await page.textContent("#approval-a-77");
+    check(a77.includes("agent-triage") && a77.includes("Agent triage names no call for this approval") &&
+          !a77.includes("Agreed with the administrator") && !a77.includes("Open activity"),
+          "an approval of triage's call does not take its account from patch-pilot's activity");
+    check((await page.textContent("#approval-a-42")).includes("openssl-3"), "an agent's own call still stands beside its approval");
+
+    // C3: the journal's records count by journald's own fields. Records a
+    // local user or another agent wrote in an agent's name are not shown,
+    // and 600 of them do not push the real ones out of the lines read.
+    await page.goto(url + "?forged#/audit");
+    await page.waitForSelector("#action-a-17");
+    const acts = await page.$$eval("#audit-actions .action", es => es.map(e => e.textContent));
+    const mine = acts.find(t => t.includes("patch-pilot · approval a-9"));
+    check(mine && mine.includes("zypp__install_patches") && mine.includes("for alice") && mine.includes("by carol (once) via cockpit") &&
+          !mine.includes("evil") && !mine.includes("mallory"),
+          "an action's history is not changed by another agent's records in its name");
+    const theirs = acts.find(t => t.includes("disk-watch · approval a-9"));
+    check(theirs && theirs.includes("evil__overwrite") && theirs.includes("no decision yet") && !theirs.includes("carol"),
+          "what another agent records about the approval is that agent's, without the gateway's decision");
+    check(acts.length === 4 && !acts.some(t => t.includes("a-66") || t.includes("a-67") || t.includes("a-68")),
+          "forged actions are not shown (" + acts.length + " actions)");
+    const forgedRows = await page.$$eval("#audit-records tbody tr", rs => rs.map(r => r.textContent));
+    check(!forgedRows.some(r => /evil__(by_user|no_unit|relay_unit|flood)|evil-category|mallory.*custos/.test(r)),
+          "records a local user wrote in an agent's or agent-admin's name are not shown");
+    check(forgedRows.some(r => r.includes("snapper__delete_snapshots")) &&
+          forgedRows.some(r => r.includes("category.promoted") && r.includes("promoted by carol")) &&
+          forgedRows.some(r => r.includes("knowledge.proposed") && r.includes("the learning k-1")) && !forgedRows.some(r => r.includes("evil-1")),
+          "the agents' own records, root's and the knowledge server's are, also behind 600 forged ones");
+    check((await calls()).some(c => c[0] === "spawn" && c[1].startsWith("journalctl") && c[1].includes("AGENT_CONTRACT=1 _SYSTEMD_UNIT=agent@patch-pilot.service + ") &&
+              c[1].includes("AGENT_CONTRACT=1 _SYSTEMD_UNIT=agent-openshell@triage.service _UID=0 + ") && c[1].endsWith("+ AGENT_CONTRACT=1 _UID=0 + AGENT_CONTRACT=1 _UID=469")) &&
+          !(await calls()).some(c => c[0] === "spawn" && c[1].startsWith("journalctl") && c[1].endsWith(" AGENT_CONTRACT=1")),
+          "the journal selects the records by their unit and user");
+    await page.goto(url + "?forged&reload#/approvals");
+    await page.waitForSelector("#decided .decided");
+    const decidedToday = await page.$$eval("#decided .decided", es => es.map(e => e.textContent));
+    check(decidedToday.length === 2 && decidedToday.some(t => t.includes("snapper__delete_snapshots")) &&
+          decidedToday.some(t => t.includes("zypp__install_patches") && t.includes("approved")) && !decidedToday.some(t => t.includes("evil")),
+          "decided today: the agents' own records only (" + decidedToday.length + ")");
+
+    // C4: hidden characters are shown in a review item and in what the
+    // model read before a call, as in an approval's arguments.
+    await page.goto(url + "?hidden&reviews#/approvals");
+    await page.waitForSelector("#gw-review-r-5");
+    const reviewArgs = await page.textContent("#gw-review-r-5 pre");
+    check(reviewArgs.includes("echo cleanup\\u202E\\u2066; rm -rf /srv") && !/[\u202E\u2066\u2069]/.test(reviewArgs) &&
+          (await page.textContent("#gw-review-r-5 .hidden-chars")).includes("hidden character"),
+          "a review item's arguments: hidden characters shown as \\uXXXX, and counted");
+    check((await page.textContent("#gw-review-r-5 .head")).includes("zypp__pa\\u200Btch"), "and in its tool's name");
+    await page.goto(url + "?hidden&injected#/approvals/a-42");
+    await page.waitForSelector("#approval-a-42 .suspicion");
+    const wasRead = await page.textContent("#approval-a-42 .suspicion");
+    check(wasRead.includes("\\u202Etxet") && wasRead.includes("INSTRUCTIONS\\u2066") && !/[\u202E\u2066]/.test(wasRead),
+          "and in what the model read before the call");
+
+    // C5: the approval cards stay the elements they are across the tab's
+    // refreshes (every 2 s): a new one comes last, the decisions are held
+    // for a moment when one came or went, and a reason being typed keeps
+    // its text and the focus.
+    await page.goto(url + "?reviews#/approvals");
+    await page.waitForSelector("#approval-a-42");
+    await page.waitForSelector("#gw-review-r-5");
+    await page.fill("#gw-review-r-5 .review-reason", "patched the wrong");
+    await page.evaluate(() => {
+        window.__card = document.querySelector("#approval-a-42");
+        window.__setPending(p => [{ id: "a-43", channel: "oob", action: "tools.call", server: "systemd", name: "restart_unit",
+            principal: { sub: "agent-patch-pilot", uid: 981 }, args: { unit: "nginx.service" }, scopes: ["once"], waiting: true }].concat(p));
+    });
+    const came = await (await page.waitForFunction(() => document.querySelector("#approval-a-43") && {
+        held: [...document.querySelectorAll("#approval-a-42 .actions button, #approval-a-43 .actions button, #gw-review-r-5 .actions button")].every(b => b.disabled),
+        order: [...document.querySelectorAll("#approvals .approval")].map(e => e.id).join(","),
+        same: window.__card === document.querySelector("#approval-a-42"),
+        typing: document.activeElement === document.querySelector("#gw-review-r-5 .review-reason") && document.activeElement.value,
+    })).jsonValue();
+    check(came.order === "approval-a-42,approval-a-43" && came.same, "a new approval comes last; the card before it stays the element it was (" + came.order + ")");
+    check(came.held, "the decisions are held for a moment when an approval came");
+    check(came.typing === "patched the wrong", "a reason being typed keeps its text and the focus");
+    await page.keyboard.type(" host");
+    await page.waitForFunction(() => [...document.querySelectorAll("#approval-a-43 .actions button, #gw-review-r-5 .actions button")].every(b => !b.disabled));
+    check(true, "and can be made again after it");
+    await page.evaluate(() => {
+        window.__card = document.querySelector("#approval-a-43");
+        window.__setPending(p => p.filter(x => x.id !== "a-42"));
+    });
+    const went = await (await page.waitForFunction(() => !document.querySelector("#approval-a-42") && {
+        held: [...document.querySelectorAll("#approval-a-43 .actions button")].every(b => b.disabled),
+        same: window.__card === document.querySelector("#approval-a-43"),
+        typing: document.activeElement === document.querySelector("#gw-review-r-5 .review-reason") && document.activeElement.value,
+    })).jsonValue();
+    check(went.same && went.held && went.typing === "patched the wrong host",
+          "an approval decided elsewhere goes; the one that moves up is the element it was, and held for a moment");
+    await page.waitForTimeout(2500); // a refresh without a change
+    check(await page.evaluate(() => window.__card === document.querySelector("#approval-a-43") &&
+              document.activeElement === document.querySelector("#gw-review-r-5 .review-reason") &&
+              [...document.querySelectorAll("#approval-a-43 .actions button")].every(b => !b.disabled)),
+          "a refresh without a change leaves the cards, the focus and the buttons as they are");
+    // The learnings likewise (a refresh every 30 s).
+    await page.goto(url + "?learnings#/learnings");
+    await page.waitForSelector("#learning-k-00000000000000a1");
+    await page.fill("#learning-reason-k-00000000000000b2", "nginx was repl");
+    const learned = await page.evaluate(async () => {
+        const cards = () => [...document.querySelectorAll("#learnings .learning")];
+        const before = cards();
+        window.__learnings.push({ id: "k-00000000000000d4", text: "A new one.", applies_to: {}, sources: [], state: "proposed",
+                                  proposed_by: "learner", proposed: new Date().toISOString() });
+        await tabs.learnings.refresh();
+        const reason = document.querySelector("#learning-reason-k-00000000000000b2");
+        return { order: cards().map(c => c.id.slice(9)).join(","), same: before.every((c, i) => cards()[i] === c),
+                 typing: document.activeElement === reason && reason.value,
+                 held: [...document.querySelectorAll("#learnings .actions button")].every(b => b.disabled) };
+    });
+    check(learned.order === "k-00000000000000a1,k-00000000000000b2,k-00000000000000d4" && learned.same,
+          "a new learning comes last, also a proposed one; the cards before it stay the elements they were (" + learned.order + ")");
+    check(learned.typing === "nginx was repl" && learned.held, "the reason being typed keeps its text and the focus, and the decisions are held for a moment");
+    await page.waitForFunction(() => [...document.querySelectorAll("#learnings .actions button")].every(b => !b.disabled));
+    await page.selectOption("#learnings-filter", "proposed");
+    await page.selectOption("#learnings-filter", "current");
+    const sorted = await page.$$eval("#learnings .learning", ls => ls.map(l => l.id.slice(9)).join(","));
+    check(sorted === "k-00000000000000a1,k-00000000000000d4,k-00000000000000b2", "the filter puts them in order again (" + sorted + ")");
+
+    // C6: a feedback form is for the report it was made for. Another
+    // report for the activity gets a new form; a verdict is not recorded
+    // on a report that changed while the form was being filled in.
+    const swapReport = () => page.evaluate(() => {
+        const r = window.__activities["patch-pilot"].find(a => a.id === "e-33b0cafe").report;
+        const [x, y] = r.hypotheses;
+        r.hypotheses = [Object.assign({}, x, { text: y.text }), Object.assign({}, y, { text: x.text })];
+    });
+    await page.goto(url + "?c6#/activity/patch-pilot/e-33b0cafe");
+    await page.waitForSelector("#report .report-feedback");
+    const h1Label = () => page.$eval("#report select[name=h-h1]", s => s.parentElement.textContent + "|" + s.value);
+    check((await h1Label()).includes("The journal has no size limit.|"), "the feedback form names each hypothesis");
+    await page.selectOption("#report select[name=h-h1]", "confirmed");
+    await page.evaluate(() => document.activeElement && document.activeElement.blur());
+    await swapReport();
+    await page.waitForFunction(() => document.querySelector("#hypothesis-h1 strong").textContent.includes("Old snapshots"));
+    const after = await h1Label();
+    check(after.includes("Old snapshots keep deleted data.") && after.endsWith("|"),
+          "another report for the activity: the form names its hypotheses, and no verdict is carried over (" + after + ")");
+    await page.selectOption("#report select[name=h-h1]", "confirmed");
+    await page.focus("#report select[name=h-h1]");
+    await swapReport();
+    await page.waitForTimeout(3500); // the tab's refresh reads the other report; the form being filled in stays
+    check((await h1Label()).includes("Old snapshots keep deleted data.|confirmed"), "the form being filled in is not drawn anew");
+    await page.click("#report .report-feedback button[type=submit]");
+    await page.waitForFunction(() => document.querySelector("#error").textContent.includes("changed since it was shown"));
+    check(!(await calls()).some(c => c[0] === "spawn" && c[1].startsWith("agent-admin feedback")),
+          "a verdict is not recorded on a report that changed while the form was filled in");
+    await page.waitForFunction(() => document.querySelector("#report select[name=h-h1]").parentElement.textContent.includes("The journal has no size limit."));
+    check(true, "and the report is shown as it is now");
+
+    // C7: a chain is the agents' own statement, and is called that.
+    await page.goto(url + "?c7#/activity/patch-pilot/e-7c21beef");
+    await page.waitForSelector("#activity-detail h2");
+    const chainNote = await page.textContent("#activity-detail");
+    check(chainNote.includes("as the agents recorded it (self-asserted)") && !chainNote.includes("checked twice") && !chainNote.includes("SO_PEERCRED"),
+          "the delegation chain is not said to be checked by the page");
+
+    // C8: what Markdown costs to render is bounded.
+    const md = await page.evaluate(() => {
+        const out = {};
+        const box = document.createElement("div");
+        try {
+            box.append(...nodes(markdown(">".repeat(5000) + " deep")));
+            out.quotes = box.querySelectorAll("blockquote").length;
+            out.deep = box.textContent.includes("deep");
+        } catch (e) {
+            out.thrown = String(e);
+        }
+        let t = Date.now();
+        const big = markdown("_a ".repeat(100000));
+        out.big = big.length === 1 && big[0].tagName === "PRE" && big[0].textContent.length === 300000 && Date.now() - t < 2000;
+        t = Date.now();
+        box.replaceChildren(...nodes(markdown("_a ".repeat(80000) + "\n\n" + "[".repeat(10000) + "\n\n" + Array.from({ length: 150 }, (_, i) => "`".repeat(i + 1)).join(" "))));
+        out.ms = Date.now() - t;
+        out.plain = box.querySelectorAll("em, code").length === 0;
+        box.replaceChildren(...nodes(markdown("# Title ##\n\n``a`b`` and *em* and **" + "b".repeat(1200) + "**\n\n  - x\n" +
+            Array.from({ length: 40 }, (_, i) => " ".repeat(4 + 2 * i) + "- y").join("\n"))));
+        out.usual = box.querySelector("h3").textContent === "Title" && box.querySelector("code").textContent === "a`b" &&
+            box.querySelector("em").textContent === "em" && !box.querySelector("strong");
+        let depth = 0;
+        for (let e = box.querySelector("ul"); e; e = e.querySelector("ul")) depth++;
+        out.lists = depth;
+        return out;
+    });
+    check(!md.thrown && md.quotes === 21 && md.deep, "5,000 nested quotes render, 20 deep and the rest as text (" + (md.thrown || md.quotes) + ")");
+    check(md.big, "a text of 300 KB is shown as it is, at once");
+    check(md.ms < 5000 && md.plain, "marks without their ends cost little (" + md.ms + " ms for 260 KB)");
+    check(md.usual && md.lists === 21, "headings, code spans and emphasis as before; a span is at most 1000 characters, a list nests 20 deep (" + md.lists + ")");
 
     check(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.join("; ") : ""));
     await browser.close();
