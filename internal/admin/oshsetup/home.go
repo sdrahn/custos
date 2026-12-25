@@ -26,12 +26,30 @@ import (
 // configuration and certificates are a few kilobytes.
 const maxHomeFile = 1 << 20
 
-// fchown and lchown give a file or directory to the user; tests replace
-// them, as a test does not run as root.
+// The registration root copies for itself (homeFiles) is a handful of
+// small files: a home with more is not read into memory and into /root,
+// nor walked without end (security review 1.0, O8). Variables for the
+// tests.
 var (
-	fchown = func(f *os.File, uid, gid int) error { return f.Chown(uid, gid) }
-	lchown = func(r *os.Root, name string, uid, gid int) error { return r.Lchown(name, uid, gid) }
+	maxHomeFiles   = 256
+	maxHomeTotal   = 8 << 20
+	maxHomeEntries = 4096
 )
+
+// fchown gives a file or directory to the user, through its descriptor;
+// tests replace it, as a test does not run as root.
+var fchown = func(f *os.File, uid, gid int) error { return f.Chown(uid, gid) }
+
+// quoteErr is err with the file names of the user's home in it quoted:
+// they are the user's to choose, escape sequences for root's terminal
+// included (security review 1.0, O5).
+func quoteErr(err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return fmt.Errorf("%s %q: %w", pe.Op, pe.Path, pe.Err)
+	}
+	return err
+}
 
 // homeRel is path relative to the user's home; path must be inside it.
 func (s *setup) homeRel(path string) (string, error) {
@@ -63,7 +81,7 @@ func (s *setup) readHome(path string) ([]byte, error) {
 	defer r.Close()
 	b, err := readRegular(r, rel)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", path, quoteErr(err))
 	}
 	return b, err
 }
@@ -82,6 +100,12 @@ func readRegular(r *os.Root, name string) ([]byte, error) {
 	}
 	if !fi.Mode().IsRegular() {
 		return nil, fmt.Errorf("not a regular file (%s)", fi.Mode().Type())
+	}
+	// A second name for it may be outside the home: a file of someone
+	// else's that the user linked here (where the kernel lets them,
+	// fs.protected_hardlinks=0).
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+		return nil, fmt.Errorf("has %d hard links: a file read for the setup has one name", st.Nlink)
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxHomeFile+1))
 	if err != nil {
@@ -164,15 +188,37 @@ func (s *setup) homeDirs(r *os.Root, dir string) error {
 		if err := r.Mkdir(p, 0o755); err != nil {
 			return err
 		}
-		if err := lchown(r, p, s.u.uid, s.u.gid); err != nil {
+		if err := s.giveDir(r, p); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// giveDir gives the directory just made to the user, through its
+// descriptor: opened as a directory without following a link, and still
+// the one made here (its owner), not something the user put in its
+// place meanwhile.
+func (s *setup) giveDir(r *os.Root, p string) error {
+	f, err := r.OpenFile(p, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); !fi.IsDir() || !ok || int(st.Uid) != os.Geteuid() {
+		return fmt.Errorf("%q is not the directory the setup made", p)
+	}
+	return fchown(f, s.u.uid, s.u.gid)
+}
+
 // homeFiles are the regular files below dir in the user's home, by their
 // path relative to dir. Symbolic links, FIFOs and devices are left out.
+// More files, more bytes or more entries than a registration has are an
+// error, before they are read: also with --check.
 func (s *setup) homeFiles(dir string) (map[string][]byte, error) {
 	rel, err := s.homeRel(dir)
 	if err != nil {
@@ -185,17 +231,30 @@ func (s *setup) homeFiles(dir string) (map[string][]byte, error) {
 	defer r.Close()
 	sub, err := r.OpenRoot(rel)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", dir, err)
+		return nil, fmt.Errorf("%s: %w", dir, quoteErr(err))
 	}
 	defer sub.Close()
 	files := map[string][]byte{}
+	entries, total := 0, 0
 	err = fs.WalkDir(sub.FS(), ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || !d.Type().IsRegular() {
-			return err
+		if err != nil {
+			return quoteErr(err)
+		}
+		if entries++; entries > maxHomeEntries {
+			return fmt.Errorf("%s has more than %d entries: not OpenShell's registration", dir, maxHomeEntries)
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		if len(files) >= maxHomeFiles {
+			return fmt.Errorf("%s has more than %d files: not OpenShell's registration", dir, maxHomeFiles)
 		}
 		b, err := readRegular(sub, p)
 		if err != nil {
-			return fmt.Errorf("%s: %w", filepath.Join(dir, p), err)
+			return fmt.Errorf("%s: %q: %w", dir, p, quoteErr(err))
+		}
+		if total += len(b); total > maxHomeTotal {
+			return fmt.Errorf("the files in %s are larger than %d bytes together: not OpenShell's registration", dir, maxHomeTotal)
 		}
 		files[p] = b
 		return nil

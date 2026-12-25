@@ -93,14 +93,10 @@ func oshHost(t *testing.T, driver string) (*admin.Admin, *hosttest.Rec, string) 
 	}
 	// Ownership through descriptors and the confined home, recorded (a
 	// test does not run as root).
-	oldF, oldL := fchown, lchown
-	t.Cleanup(func() { fchown, lchown = oldF, oldL })
+	oldF := fchown
+	t.Cleanup(func() { fchown = oldF })
 	fchown = func(f *os.File, uid, gid int) error {
 		r.Cmds = append(r.Cmds, fmt.Sprintf("fchown %s %d:%d", f.Name(), uid, gid))
-		return nil
-	}
-	lchown = func(_ *os.Root, name string, uid, gid int) error {
-		r.Cmds = append(r.Cmds, fmt.Sprintf("lchown %s %d:%d", name, uid, gid))
 		return nil
 	}
 	// The gateway answers root; it names the systemd driver.

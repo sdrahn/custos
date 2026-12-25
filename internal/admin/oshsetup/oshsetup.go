@@ -550,7 +550,7 @@ func (s *setup) gatewayConfig() error {
 	}
 	text := string(b)
 	if v, ok := getTOML(text, "openshell", "version"); ok && v != "2" {
-		return fmt.Errorf("%s: [openshell] version = %s; migrate it to version 2 first (OpenShell's gateway configuration documentation)", path, v)
+		return fmt.Errorf("%s: [openshell] version = %q; migrate it to version 2 first (OpenShell's gateway configuration documentation)", path, v)
 	}
 	text = setTOML(text, "openshell", "version", "2")
 	switch s.o.Driver {
@@ -577,7 +577,8 @@ func (s *setup) gatewayConfig() error {
 		return nil
 	}
 	if cur, _ := getTOML(string(b), "openshell.gateway", "compute_driver"); cur != "" && cur != tomlString(map[string]string{"systemd": "systemd", "container": s.runtime}[s.o.Driver]) {
-		s.say("note", "the gateway used "+cur+": sandboxes that driver made stay its; delete them (agent-admin delete, or create them again)")
+		// cur is the user's file's word: quoted, for root's terminal.
+		s.say("note", "the gateway used "+strconv.Quote(cur)+": sandboxes that driver made stay its; delete them (agent-admin delete, or create them again)")
 	}
 	s.change(path + ": the " + s.o.Driver + " driver; OpenShell's gateway restarts")
 	if s.o.Check {

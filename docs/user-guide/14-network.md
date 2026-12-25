@@ -63,7 +63,8 @@ What Custos never does:
 (`IPAddressDeny=any`, `IPAddressAllow=localhost`). Each time the agent
 starts, `agent-admin fence NAME` adds, for that start, the addresses of
 its model endpoint's host (as the host resolves it now) and the
-nameservers in `/etc/resolv.conf`. The gateway's socket is a Unix
+nameservers in `/etc/resolv.conf`, in place of what an earlier start
+added. The gateway's socket is a Unix
 socket and stays reachable. SELinux limits the agent's connections to
 HTTP ports besides.
 
@@ -86,7 +87,8 @@ systemctl restart agent@NAME.service
 A connection the unit blocks fails with *operation not permitted*, and
 the agent's journal shows the model call's error. Should `agent-admin
 fence` fail (the endpoint's name does not resolve), the agent reaches
-only this host.
+only this host and what your drop-ins allow, not the addresses of an
+earlier start.
 
 ## Installing without a network {#offline}
 

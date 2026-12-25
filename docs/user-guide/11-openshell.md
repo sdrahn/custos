@@ -649,7 +649,8 @@ sandbox: {kind: openshell, openshell_gateway: openshell}
   `host.openshell.internal` in the sandbox ([step 3](#listener)).
 - `gateway.oauth` is only for OpenShell agents: OpenShell's gateway gets
   the tokens. Without it, the agent uses a static token
-  ([above](#other-idp)).
+  ([above](#other-idp)). Its `token_url` is `https://`; `http://` only
+  for `localhost` or a loopback address, for tests.
 - The agent's `name` has at most 19 characters, OpenShell's limit for a
   sandbox's name. Its sandbox is `agent-<name>` up to 13 characters and
   `<name>` itself beyond (`openshell sandbox list`; the lifecycle's
@@ -783,6 +784,7 @@ rm /root/agent.jwt
 
 `systemctl stop agent-openshell@NAME.service` stops the relay and the
 sandbox. `agent-admin stop-all` stops every relay and sandbox, and the
-gateway denies them like any agent. `agent-admin delete NAME` removes the
+gateway denies them like any agent; it fails, naming it, for a sandbox
+OpenShell did not stop. `agent-admin delete NAME` removes the
 sandbox, the provider and its profile, the relay's drop-in and the
-agent's files.
+agent's files, and says what OpenShell did not delete.

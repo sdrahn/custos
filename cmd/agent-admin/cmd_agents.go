@@ -135,6 +135,19 @@ var agentCommands = []command{
 		}
 		return a.StopAll(by())
 	}},
+	{"stopped", func(a *admin.Admin, args []string) error {
+		if _, err := parse(flags("stopped"), args, 0); err != nil {
+			return err
+		}
+		c, err := a.Stopped()
+		if err != nil {
+			return err
+		}
+		if c.Stopped {
+			return fmt.Errorf("the emergency stop is set (by %s, %s): no agent starts until agent-admin release-all", c.By, c.At)
+		}
+		return nil
+	}},
 	{"release-all", func(a *admin.Admin, args []string) error {
 		if _, err := parse(flags("release-all"), args, 0); err != nil {
 			return err
