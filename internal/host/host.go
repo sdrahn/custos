@@ -15,6 +15,7 @@ import (
 
 	"github.com/sdrahn/custos/internal/config"
 	"github.com/sdrahn/custos/internal/journal"
+	"github.com/sdrahn/custos/internal/readiness"
 )
 
 // Host is a system. Its standard output is agent-admin's own messages
@@ -147,7 +148,9 @@ func JournalctlArgs(args ...string) []string {
 	return append([]string{"-o", "json", "--all", "--no-pager"}, args...)
 }
 
-// JournalctlJSON reads journal records as JSON lines (JournalctlArgs).
+// JournalctlJSON reads journal records as JSON lines (JournalctlArgs),
+// for at most readiness.JournalTimeout and readiness.JournalMax bytes:
+// past either it is an error, not a part of the records.
 func JournalctlJSON(args ...string) ([]byte, error) {
-	return exec.Command("journalctl", JournalctlArgs(args...)...).Output()
+	return readiness.Journalctl(JournalctlArgs(args...)...)
 }

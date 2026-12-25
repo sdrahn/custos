@@ -17,7 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,6 +53,11 @@ const (
 	OutcomesSince = 7 * 24 * time.Hour
 )
 
+// AgentSlice is the slice systemd puts the agents' units in
+// (agent@<name>.service), journald's trusted _SYSTEMD_SLICE of their
+// records: what outcomes asks the journal for, without the agents' names.
+const AgentSlice = "system-agent.slice"
+
 func (s *Server) now() time.Time {
 	if s.Now != nil {
 		return s.Now()
@@ -63,19 +68,28 @@ func (s *Server) now() time.Time {
 func (s *Server) journal(args ...string) ([]readiness.Record, error) {
 	read := s.Journal
 	if read == nil {
+		// Within bounds (readiness.JournalTimeout, JournalMax): a journal
+		// someone filled is an error of the call, not the server's
+		// memory (security review before 1.0, K6).
 		read = func(args ...string) ([]byte, error) {
-			return exec.Command("journalctl", append([]string{"-o", "json", "--all", "--no-pager"}, args...)...).Output()
+			return readiness.Journalctl(append([]string{"-o", "json", "--all", "--no-pager"}, args...)...)
 		}
 	}
 	b, err := read(args...)
 	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-			err = errors.New(strings.TrimSpace(string(ee.Stderr)))
-		}
 		return nil, fmt.Errorf("reading the journal: %w", err)
 	}
 	return readiness.ParseRecords(b), nil
+}
+
+// list is the store's entries. One that cannot be read is left out and
+// named in the server's log (standard error, which the gateway keeps).
+func (s *Server) list() ([]knowledge.Entry, error) {
+	es, bad, err := s.Store.List()
+	for _, b := range bad {
+		fmt.Fprintln(os.Stderr, "custos-knowledge: left out:", b)
+	}
+	return es, err
 }
 
 // SearchArgs are search's arguments.
@@ -101,7 +115,7 @@ func (s *Server) Search(a SearchArgs) ([]Found, error) {
 	if strings.TrimSpace(a.Query) == "" && a.Unit == "" && a.Playbook == "" {
 		return nil, errors.New("give a query, a unit or a playbook")
 	}
-	all, err := s.Store.List()
+	all, err := s.list()
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +177,7 @@ type Outcome struct {
 // that rests on it, of every state: an outcome is proposed once, however
 // often a scheduled learner sees it.
 func (s *Server) learnings() (map[string]string, error) {
-	es, err := s.Store.List()
+	es, err := s.list()
 	if err != nil {
 		return nil, fmt.Errorf("reading the learnings: %w", err)
 	}
@@ -192,8 +206,15 @@ func (s *Server) Outcomes(a OutcomesArgs) ([]Outcome, error) {
 		}
 		since = t
 	}
-	recs, err := s.journal("--since", "@"+strconv.FormatInt(since.Unix(), 10),
-		"AGENT_EVENT="+journal.InvocationEnd, "AGENT_EVENT="+journal.DiagnosisReport, "AGENT_EVENT="+journal.DiagnosisFeedback)
+	// Asked for by journald's trusted fields, as they are checked below:
+	// the agents' own records come from their units (agent@<name>.service,
+	// all in AgentSlice) or, for OpenShell agents, from their relays, which
+	// run as root as agent-admin does. What a local user wrote with these
+	// events is not read at all.
+	events := []string{"AGENT_EVENT=" + journal.InvocationEnd, "AGENT_EVENT=" + journal.DiagnosisReport, "AGENT_EVENT=" + journal.DiagnosisFeedback}
+	recs, err := s.journal(append([]string{"--since", "@" + strconv.FormatInt(since.Unix(), 10)}, readiness.Either(
+		append([]string{"_SYSTEMD_SLICE=" + AgentSlice}, events[:2]...),
+		readiness.RootMatches(events...))...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -330,8 +351,10 @@ func (s *Server) Propose(a ProposeArgs) (knowledge.Entry, error) {
 // it gives the quotes of the activity's report. The end and the report
 // are the agent's own by journald's trusted fields (readiness.ByAgent).
 func (s *Server) source(src *knowledge.Source) ([]string, error) {
-	recs, err := s.journal("AGENT_NAME="+src.Agent, "AGENT_INVOCATION="+src.Activity,
-		"AGENT_EVENT="+journal.InvocationEnd, "AGENT_EVENT="+journal.DiagnosisReport, "AGENT_EVENT="+journal.DiagnosisFeedback)
+	events := []string{"AGENT_INVOCATION=" + src.Activity, "AGENT_EVENT=" + journal.InvocationEnd, "AGENT_EVENT=" + journal.DiagnosisReport}
+	recs, err := s.journal(readiness.Either(
+		readiness.AgentMatches(src.Agent, events...),
+		readiness.RootMatches("AGENT_NAME="+src.Agent, "AGENT_INVOCATION="+src.Activity, "AGENT_EVENT="+journal.DiagnosisFeedback))...)
 	if err != nil {
 		return nil, err
 	}
