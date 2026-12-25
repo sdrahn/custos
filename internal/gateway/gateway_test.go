@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -162,6 +163,44 @@ func TestProposalClean(t *testing.T) {
 	}
 	if b, _ := json.Marshal(big.Clean()); len(b) > 4096 {
 		t.Errorf("%d bytes", len(b))
+	}
+}
+
+// What does not fit is cut from the model's own text first: the host's
+// warnings of a suspected prompt injection reach the person who
+// decides, however long the model's rationale and steps are.
+func TestProposalCleanKeepsWarnings(t *testing.T) {
+	long := strings.Repeat("x", 400)
+	p := Proposal{Summary: long, Impact: strings.Repeat("because ", 500), Context: map[string]string{"agent": "patch-pilot", "activity": "e-1"}}
+	for i := 0; i < 10; i++ {
+		p.Steps = append(p.Steps, long)
+	}
+	for i := 0; i < 5; i++ {
+		p.Warnings = append(p.Warnings, fmt.Sprintf("Suspected prompt injection: the output of fs__read_file (c%d) claims an approval: “%s”", i, strings.Repeat("y", 120)))
+	}
+	c := p.Clean()
+	if b, _ := json.Marshal(c); len(b) > 4096 {
+		t.Fatalf("%d bytes", len(b))
+	}
+	if len(c.Warnings) != 5 || !strings.Contains(c.Warnings[4], "(c4)") {
+		t.Errorf("the warnings were cut for the model's text: %d of 5 kept, impact %d bytes, %d steps", len(c.Warnings), len(c.Impact), len(c.Steps))
+	}
+	if c.Impact != "" || len(c.Steps) == 0 || len(c.Steps) == 10 || c.Summary == "" {
+		t.Errorf("cut: impact %d bytes, %d steps", len(c.Impact), len(c.Steps))
+	}
+	// The whole rationale and ten warnings: the rationale gives way.
+	p = Proposal{Summary: long, Impact: strings.Repeat("because ", 500)}
+	for i := 0; i < 10; i++ {
+		p.Warnings = append(p.Warnings, fmt.Sprintf("Suspected prompt injection: the output of fs__read_file (c%d) %s", i, long))
+	}
+	c = p.Clean()
+	if b, _ := json.Marshal(c); len(b) > 4096 || len(c.Warnings) != 10 || c.Impact != "" {
+		t.Errorf("%d bytes, %d of 10 warnings kept, impact %d bytes", len(b), len(c.Warnings), len(c.Impact))
+	}
+	// A proposal that fits is left whole.
+	small := Proposal{Summary: "s", Impact: "i", Steps: []string{"a"}, Warnings: []string{"w"}}.Clean()
+	if small.Impact != "i" || len(small.Steps) != 1 || len(small.Warnings) != 1 {
+		t.Errorf("%+v", small)
 	}
 }
 

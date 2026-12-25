@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -155,7 +156,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"SESSION": in.ThreadID, "USER": caller.Name, "TOOL": strings.Join(refused, ","), "OUTCOME": "denied", "REASON": "client_tools",
 		})
 	}
-	defer h.ClientTools.Set(in.ThreadID, offered)()
+	defer h.ClientTools.Set(caller.Name, in.ThreadID, offered)()
 
 	delta := map[string]any{}
 	for k, v := range in.State {
@@ -165,12 +166,21 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.emit("RUN_STARTED", map[string]any{"threadId": in.ThreadID, "runId": in.RunID})
 	s.emit("STATE_SNAPSHOT", map[string]any{"snapshot": snapshot(sess.State())})
 
-	gov, cancel := h.Governor.Subscribe(in.ThreadID)
+	gov, cancel := h.Governor.Subscribe(caller.Name, in.ThreadID)
 	defer cancel()
 
 	ctx, cancelRun := context.WithTimeout(ctx, h.Config.Limits.MaxInvocation())
 	defer cancelRun()
-	h.Governor.Expect(in.ThreadID, governance.Start{Origin: governance.Origin{Kind: "chat", By: caller.Name}, Cancel: cancelRun})
+	// The run's activity, once it has started: the stream passes on the
+	// governor's events of this run, not those of another run in the
+	// session (one started on the control API).
+	var own atomic.Value
+	mine := func(e governance.Event) bool {
+		id, _ := own.Load().(string)
+		return e.Invocation == "" || e.Invocation == id
+	}
+	defer h.Governor.Expect(caller.Name, in.ThreadID, governance.Start{Origin: governance.Origin{Kind: "chat", By: caller.Name}, Cancel: cancelRun,
+		Started: func(id string) { own.Store(id) }})()
 	type item struct {
 		ev  *session.Event
 		err error
@@ -200,14 +210,18 @@ loop:
 			}
 			s.event(it.ev)
 		case e := <-gov:
-			s.custom(e)
+			if mine(e) {
+				s.custom(e)
+			}
 		}
 	}
 	// Events the plugin published at the very end (e.g. a resolution).
 	for {
 		select {
 		case e := <-gov:
-			s.custom(e)
+			if mine(e) {
+				s.custom(e)
+			}
 			continue
 		default:
 		}
@@ -221,7 +235,7 @@ loop:
 	}
 	if runErr != nil {
 		h.Governor.Failed(s.invocation, runErr)
-		s.emit("RUN_ERROR", map[string]any{"message": runErr.Error()})
+		s.emit("RUN_ERROR", map[string]any{"message": governance.BoundReason(runErr.Error())})
 		return
 	}
 	s.emit("RUN_FINISHED", map[string]any{"threadId": in.ThreadID, "runId": in.RunID})

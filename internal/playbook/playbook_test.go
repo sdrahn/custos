@@ -91,7 +91,7 @@ func TestMissingAndPrompt(t *testing.T) {
 	}
 	pr := p.Prompt(map[string]bool{"exec__disk_usage": true}, "", "/var in particular")
 	for _, want := range []string{`"disk-pressure"`, "1. exec__disk_usage: Space per file system.", "Look for: A file system above 90 %.",
-		"quote it", "Change nothing yourself", "The administrator adds: /var in particular"} {
+		"quote it", "Change nothing yourself", "The caller adds: /var in particular"} {
 		if !strings.Contains(pr, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, pr)
 		}
@@ -106,7 +106,7 @@ func TestMissingAndPrompt(t *testing.T) {
 		t.Errorf("run with the optional step offered %v", r)
 	}
 	if pr := p.Prompt(map[string]bool{"exec__disk_usage": true, "snapper__list_snapshots": true}, "", ""); !strings.Contains(pr, "2. snapper__list_snapshots") ||
-		strings.Contains(pr, "administrator adds") {
+		strings.Contains(pr, "caller adds") {
 		t.Errorf("with the optional step offered:\n%s", pr)
 	}
 }

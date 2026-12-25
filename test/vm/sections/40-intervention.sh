@@ -63,7 +63,15 @@ check "agent-admin show, as nobody, says paused" json_ok "$(as_nobody /usr/sbin/
 	'.agents.t1.paused == true and .agents.t1.mode == "supervised" and (.agents.t1.permissions | length) == 2'
 check "a new activity is refused (409)" code_is 409 api t1 /v1/activities -X POST -d '{"prompt":"PROBE"}'
 check "journal: agent.paused" eventually 10 journal_has t1 agent.paused 'true'
+# The pause outlives the agent's process (its idle exit, a restart): the
+# next one, started by the socket, is paused.
+check "the pause is kept in the agent's state directory, the agent's alone" stat_is /var/lib/agents/t1/paused.json agent-t1:agent-t1:600
+systemctl stop agent@t1.service
+check "status says paused after the agent's service stopped and started again" eventually 30 bash -c \
+	"$(declare -f api); api t1 /v1/status | jq -e '.paused == true' >/dev/null"
+check "and a new activity is still refused (409)" code_is 409 api t1 /v1/activities -X POST -d '{"prompt":"PROBE"}'
 agent-admin resume t1
+check "the kept pause is gone after resume" test ! -e /var/lib/agents/t1/paused.json
 check "after resume, activities run again" eventually 30 runs_with t1 PROBE 'probe ok'
 
 section Cancel
