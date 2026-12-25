@@ -70,7 +70,10 @@ function chainRuns(chain) {
         .sort((x, y) => String(y.started).localeCompare(String(x.started)));
     return runs.slice(0, RUNS_SHOWN).map(run => ({
         run,
-        steps: state.activities.filter(a => a !== run && a.root && a.root.agent === triage && a.root.activity === run.id)
+        // The root is the activity's own statement: only the chain's
+        // agents are taken at their word.
+        steps: state.activities.filter(a => a !== run && Object.values(chain.agents).includes(a.agent) &&
+                                            a.root && a.root.agent === triage && a.root.activity === run.id)
             .sort((x, y) => String(x.started).localeCompare(String(y.started))),
     }));
 }

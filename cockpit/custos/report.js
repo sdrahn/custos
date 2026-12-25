@@ -97,12 +97,24 @@ function reportView(a) {
         feedbackForm(a));
 }
 
-/* The feedback forms, per activity: kept across the tab's refreshes. */
+/* The feedback forms, per activity and report: kept across the tab's
+ * refreshes while the report says the same. A verdict names a hypothesis
+ * by its id, so a form made for other hypotheses (the agent serves
+ * another report for the activity) is not kept: the verdict would land
+ * on a text the person never saw (security review before 1.0, C6). */
 const feedbackForms = new Map();
+
+/* reportShape is what a feedback form asks about: the hypotheses, by id
+ * and text, and whether there is a plan. */
+function reportShape(r) {
+    return JSON.stringify([((r && r.hypotheses) || []).map(h => [h.id, h.text]), ((r && r.plan) || []).map(p => [p.text, p.command])]);
+}
 
 function feedbackForm(a) {
     const key = a.agent + "/" + a.id;
-    if (feedbackForms.has(key)) return feedbackForms.get(key);
+    const shape = reportShape(a.report);
+    const kept = feedbackForms.get(key);
+    if (kept && kept.shape === shape) return kept.form;
     const r = a.report;
     const selects = (r.hypotheses || []).map(h => {
         const s = el("select", { name: "h-" + h.id, "aria-label": "Hypothesis " + h.id },
@@ -137,6 +149,17 @@ function feedbackForm(a) {
             note.textContent = "Give a verdict, tick the plan, or comment.";
             return;
         }
+        // Not for a report other than the one shown: the view is not
+        // drawn anew while the form is being filled in.
+        const now = findActivity(a.agent, a.id);
+        if (!now || reportShape(now.report) !== shape) {
+            showError("The report of " + a.agent + " " + shortId(a.id) + " changed since it was shown here: nothing was recorded. " +
+                      "Read it again, then give your verdict.");
+            feedbackForms.delete(key);
+            if (document.activeElement) document.activeElement.blur();
+            tabs.activity.refresh();
+            return;
+        }
         // The activity id is from the journal: after "--", it is never
         // read as an option (as -h, the help).
         args.push("--", a.agent, a.id);
@@ -153,7 +176,7 @@ function feedbackForm(a) {
         }
         send.disabled = false;
     });
-    feedbackForms.set(key, form);
+    feedbackForms.set(key, { shape, form });
     return form;
 }
 

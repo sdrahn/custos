@@ -90,7 +90,10 @@ function learningDecisionView(e) {
             note.textContent = "";
             try {
                 await admin(["knowledge", verb, e.id, ...(why ? ["--reason", why] : [])]);
-                await tabs.learnings.refresh();
+                await tabs.learnings.refresh({ sort: true });
+                // The card is drawn anew when the learning changed; if it
+                // did not, its buttons are these.
+                buttons.forEach(x => { x.disabled = false; });
             } catch (ex) {
                 note.textContent = ex.message;
                 note.className = "error-text";
@@ -117,12 +120,27 @@ function learningView(e) {
         learningDecisionView(e));
 }
 
-function renderLearnings(res) {
+/* renderLearnings shows the learnings, one card each, kept by id across
+ * the tab's refreshes (every 30 s): a card stays the element it is and
+ * where it is, with the reason being typed in it; a new learning comes
+ * last, and the decisions are held for a moment when the cards changed
+ * (holdDecisions), so that Approve is not pressed on a learning that
+ * just moved under the pointer (security review before 1.0, C5). They
+ * are put in order (what waits for a person first) when the tab is first
+ * drawn, when the filter changes and after the person's own decision
+ * (opts.sort). */
+const learningCards = new Map();
+
+function renderLearnings(res, opts) {
     const box = document.getElementById("learnings");
     const filter = document.getElementById("learnings-filter").value;
+    const empty = text => {
+        learningCards.clear();
+        box.replaceChildren(el("p", { class: "muted" }, text));
+    };
     if (res.error) {
         setTabCount("learnings", 0);
-        box.replaceChildren(el("p", { class: "muted" }, res.error));
+        empty(res.error);
         return;
     }
     const entries = res.entries || [];
@@ -130,22 +148,66 @@ function renderLearnings(res) {
     const shown = entries.filter(e => filter === "all" ? true : filter === "current" ? e.state === "proposed" || e.state === "approved" : e.state === filter)
         .sort((x, y) => LEARNING_ORDER.indexOf(x.state) - LEARNING_ORDER.indexOf(y.state) || String(x.proposed).localeCompare(String(y.proposed)));
     if (shown.length === 0) {
-        box.replaceChildren(el("p", { class: "muted" }, entries.length === 0
+        empty(entries.length === 0
             ? "No learnings. A learner (agent-admin create learner --template learner) proposes them from the outcomes you confirmed."
-            : "None shown here: " + entries.length + " learning" + (entries.length === 1 ? "" : "s") + " in other states."));
+            : "None shown here: " + entries.length + " learning" + (entries.length === 1 ? "" : "s") + " in other states.");
         return;
     }
-    box.replaceChildren(...shown.map(learningView));
+    const first = learningCards.size === 0;
+    if (first) box.replaceChildren();
+    let changed = false;
+    for (const [id, card] of [...learningCards]) {
+        if (shown.some(e => e.id === id)) continue;
+        card.node.remove();
+        learningCards.delete(id);
+        changed = true;
+    }
+    for (const e of shown) {
+        const fresh = learningView(e);
+        const said = JSON.stringify(e);
+        const card = learningCards.get(e.id);
+        if (!card) {
+            learningCards.set(e.id, { node: fresh, said });
+            box.append(fresh);
+            changed = true;
+        } else if (card.said === said) {
+            // Only the times moved on: everything but the decision, with
+            // its reason and buttons, is written anew.
+            const decision = card.node.lastChild;
+            while (card.node.firstChild !== decision) card.node.firstChild.remove();
+            decision.before(...[...fresh.childNodes].slice(0, -1));
+        } else {
+            // In place: the same element, with what the learning says now
+            // and the reason typed so far.
+            const typed = card.node.querySelector("input");
+            const reason = fresh.querySelector("input");
+            if (typed && reason) reason.value = typed.value;
+            const focused = typed && document.activeElement === typed;
+            card.node.dataset.state = e.state;
+            card.node.replaceChildren(...fresh.childNodes);
+            if (focused && reason) reason.focus();
+            card.said = said;
+            changed = true;
+        }
+    }
+    if (first || (opts && opts.sort)) {
+        const order = shown.map(e => learningCards.get(e.id).node);
+        if (order.some((n, i) => box.children[i] !== n)) {
+            box.replaceChildren(...order);
+            changed = true;
+        }
+    }
+    if (changed && !first) holdDecisions(box);
 }
 
 let lastLearnings = { entries: [] };
 
-document.getElementById("learnings-filter").addEventListener("change", () => renderLearnings(lastLearnings));
+document.getElementById("learnings-filter").addEventListener("change", () => renderLearnings(lastLearnings, { sort: true }));
 
 tabs.learnings = {
     intervalMs: 30000,
-    async refresh() {
+    async refresh(opts) {
         lastLearnings = await loadLearnings();
-        renderLearnings(lastLearnings);
+        renderLearnings(lastLearnings, opts);
     },
 };

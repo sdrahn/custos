@@ -8,6 +8,10 @@
  * - the records themselves, the agents' (AGENT_CONTRACT=1) and the
  *   gateway's audit records about agents (sub or principal agent-*),
  *   filtered by agent, kind and text.
+ *
+ * Only trusted records count (§10): an agent's from its own unit, root's
+ * with _UID 0, the knowledge server's from its account, the gateway's
+ * from its unit.
  */
 "use strict";
 
@@ -28,25 +32,29 @@ function gatewayRecords(entries) {
     return entries.map(e => {
         let m;
         try { m = JSON.parse(e.MESSAGE) } catch { return null }
-        if (!m || m.audit !== true) return null;
+        // The gateway's records are its unit's (§10, trusted records).
+        if (!m || m.audit !== true || e._SYSTEMD_UNIT !== "mcp-gateway.service") return null;
         const who = m.sub || m.principal || "";
         if (!who.startsWith("agent-")) return null;
         return Object.assign({ time: entryTime(e), agent: who.slice(6) }, m);
     }).filter(Boolean);
 }
 
-/* actions joins the records into one history per approval (§10). */
+/* actions joins the records into one history per approval (§10): the
+ * agent's own records of it (byAgent) and the gateway's decision for
+ * that agent. An action is an agent's and an approval id, so one agent's
+ * records never change another's action. */
 function actions(agentRecs, gwRecs) {
     const byId = new Map();
-    const get = id => {
-        if (!byId.has(id)) byId.set(id, { id });
-        return byId.get(id);
+    const key = (agent, id) => agent + "\n" + id;
+    const get = (agent, id) => {
+        if (!byId.has(key(agent, id))) byId.set(key(agent, id), { id, agent });
+        return byId.get(key(agent, id));
     };
     for (const r of agentRecs) {
         const id = r.AGENT_APPROVAL_ID;
-        if (!id) continue;
-        const a = get(id);
-        a.agent = r.AGENT_NAME;
+        if (!id || !byAgent(r)) continue;
+        const a = get(r.AGENT_NAME, id);
         a.tool = a.tool || r.AGENT_TOOL;
         if (r.AGENT_EVENT === "approval.pending") Object.assign(a, { proposed: entryTime(r), call: r.AGENT_CALL_ID, invocation: r.AGENT_INVOCATION, user: r.AGENT_USER });
         if (r.AGENT_EVENT === "approval.resolved") a.resolved = { time: entryTime(r), outcome: r.AGENT_OUTCOME };
@@ -54,14 +62,14 @@ function actions(agentRecs, gwRecs) {
     }
     // The rationale is on the call (tool.call), joined by call id.
     for (const r of agentRecs) {
-        if (r.AGENT_EVENT !== "tool.call") continue;
+        if (r.AGENT_EVENT !== "tool.call" || !byAgent(r)) continue;
         for (const a of byId.values()) {
             if (a.call === r.AGENT_CALL_ID && a.invocation === r.AGENT_INVOCATION && a.agent === r.AGENT_NAME) a.rationale = r.AGENT_RATIONALE;
         }
     }
     for (const g of gwRecs) {
-        if (g.event !== "mcp-approval" || !byId.has(g.id)) continue;
-        byId.get(g.id).decision = { time: g.time, approved: g.ok === true || g.ok === "true", by: g.by, scope: g.scope, via: g.via, channel: g.channel };
+        if (g.event !== "mcp-approval" || !byId.has(key(g.agent, g.id))) continue;
+        byId.get(key(g.agent, g.id)).decision = { time: g.time, approved: g.ok === true || g.ok === "true", by: g.by, scope: g.scope, via: g.via, channel: g.channel };
     }
     return [...byId.values()].filter(a => a.proposed || a.decision).sort((x, y) => (y.proposed || 0) - (x.proposed || 0));
 }
@@ -155,9 +163,16 @@ tabs.audit = {
         const lines = document.getElementById("audit-filter").elements.lines.value || "500";
         let agentRecs, gwEntries;
         try {
+            // The agents' own records and root's (agent-admin's), chosen by
+            // the journal's own fields (trusted records, §10), and each
+            // checked again: what any local user wrote with an agent's
+            // fields is no record of an agent.
+            const [agents, knowledge] = await Promise.all([agentRecordMatches("AGENT_CONTRACT=1"), knowledgeUid()]);
             [agentRecs, gwEntries] = await Promise.all([
-                journalJSON(lines, "AGENT_CONTRACT=1"),
+                journalJSON(lines, ...agents, ...(agents.length ? ["+"] : []), "AGENT_CONTRACT=1", "_UID=0",
+                            ...(knowledge ? ["+", "AGENT_CONTRACT=1", "_UID=" + knowledge] : [])),
                 journalJSON(lines, "-u", "mcp-gateway.service").catch(() => [])]);
+            agentRecs = agentRecs.filter(r => r.AGENT_CONTRACT === "1" && (byAgent(r) || byRoot(r) || byKnowledge(r, knowledge)));
         } catch {
             throw { userMessage: "Reading the journal needs access to it (systemd-journal or wheel)." };
         }

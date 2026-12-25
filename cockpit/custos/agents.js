@@ -44,17 +44,26 @@ function modeBadge(mode) {
  * its socket and service, so that a stopped agent stays stopped (a
  * request to a listening socket would start it again), and its socket to
  * start it, which starts the service on the next request. A systemd host
- * that is not socket-activated names only its service (§3): that one
- * stops and starts it. (An OpenShell agent's lifecycle names no socket,
- * but has one: agent-openshell@<name>.socket.) For a stopped agent, which has no status, the lifecycle
- * refreshState found. */
+ * that is not socket-activated has only its service (§3): that one
+ * stops and starts it. They are the lifecycle refreshState found from
+ * systemd, with names made from the agent's own name, never the units
+ * the agent's status names: an agent could name any unit there, and the
+ * root bridge would stop or start it (security review before 1.0, C1).
+ * null for another host's agent, whose units systemd does not tell. */
 function unitsOf(a) {
-    const l = (a.status && a.status.lifecycle) || a.lifecycle || {};
-    const openshell = l.kind === "openshell";
-    const service = l.service || (openshell ? "agent-openshell@" : "agent@") + a.name + ".service";
-    if (l.kind === "systemd" && l.service && !l.socket) return { stop: [service], start: [service], service };
-    const socket = l.socket || (openshell ? "agent-openshell@" : "agent@") + a.name + ".socket";
+    const l = a.lifecycle || {};
+    if (l.kind === "other" || !NAME_RE.test(a.name)) return null;
+    const service = l.service || "agent@" + a.name + ".service";
+    if (l.service && !l.socket) return { stop: [service], start: [service], service };
+    const socket = l.socket || "agent@" + a.name + ".socket";
     return { stop: [socket, service], start: [socket], service };
+}
+
+/* statedUnit is the unit another host's agent says it runs as, as text
+ * to show: its own statement, which the page never acts on. */
+function statedUnit(a) {
+    const l = (a.status && a.status.lifecycle) || {};
+    return visibleText(String(l.service || "").slice(0, 128)).text;
 }
 
 /* act runs one administrative action from a button, then refreshes. */
@@ -90,7 +99,9 @@ function relativeSpan(s) {
 /* timersOf are the schedule timers' next runs and whether they are
  * enabled, read as the person. */
 async function timersOf(a) {
-    const scheds = (a.status && a.status.schedules) || [];
+    // The names are the agent's own statement: only what a schedule can
+    // be called makes a unit name (as the configuration's check).
+    const scheds = ((a.status && a.status.schedules) || []).filter(s => /^[a-z][a-z0-9-]{0,30}$/.test(s.name));
     if (scheds.length === 0) return {};
     const units = scheds.map(s => "agent-schedule@" + a.name + "_" + s.name + ".timer");
     // One unit per call: is-enabled fails when any unit it names is not.
@@ -213,7 +224,7 @@ async function renderAgentDetail(opts = {}) {
     const stop = el("button", { class: a.stopped ? "secondary" : "danger" }, a.stopped ? "Start" : "Stop");
     stop.addEventListener("click", () => act(stop, (a.stopped ? "Starting " : "Stopping ") + a.name, () => {
         forgetQuiet(a.name);
-        return systemctl(a.stopped ? "start" : "stop", ...(a.stopped ? units.start : units.stop));
+        return systemctl(a.stopped ? "start" : "stop", "--", ...(a.stopped ? units.start : units.stop));
     }));
 
     // Restart: the agent's service (an OpenShell agent's relay, with its
@@ -222,19 +233,26 @@ async function renderAgentDetail(opts = {}) {
     restart.hidden = !!a.stopped;
     restart.addEventListener("click", () => act(restart, "Restarting " + a.name, () => {
         forgetQuiet(a.name);
-        return systemctl("restart", units.service);
+        return systemctl("restart", "--", units.service);
     }));
+    // Another host's agent (§3): systemd does not tell its units, and the
+    // page takes none from the agent itself.
+    if (!units) {
+        stop.disabled = restart.disabled = true;
+        stop.title = restart.title = "Not one of Custos's units: stop and start it where it was started.";
+    }
     // Logs: Cockpit's journal for the agent's unit, which holds the unit's
     // messages and the agent's own records (agent-<name>, §10).
     const logs = el("button", { class: "secondary" }, "Logs");
     logs.addEventListener("click", () => cockpit.jump("/system/logs#/?priority=info&service=" + encodeURIComponent(units.service)));
+    logs.hidden = !units;
 
     const del = deleteControl(a);
     const head = el("section", { class: "card" },
         el("div", { class: "toolbar" },
            el("div", null,
               el("div", { class: "head-line" }, el("h2", null, a.name), stateBadgeText(text, st), modeBadge(data && data.mode)),
-              el("div", { class: "mono muted" }, [units.stop.join(" · "),
+              el("div", { class: "mono muted" }, [units ? units.stop.join(" · ") : "by its own account: " + (statedUnit(a) || "no unit"),
                   a.status ? a.status.implementation + " · contract " + a.status.contract : null,
                   a.status && a.status.model ? "model " + a.status.model : null].filter(Boolean).join(" · "))),
            el("span", { class: "actions" }, el("span", { id: "agent-action", class: "muted" }),
@@ -303,9 +321,9 @@ async function renderAgentDetail(opts = {}) {
     if (scheds.length === 0) schedules.append(el("p", { class: "muted" }, a.status ? "No schedules." : "Unknown while the agent is not reachable."));
     for (const s of scheds) {
         const t = timers[s.name] || {};
-        const toggle = el("button", { class: "secondary" }, t.enabled ? "Disable" : "Enable");
+        const toggle = el("button", { class: "secondary", disabled: !t.unit }, t.enabled ? "Disable" : "Enable");
         toggle.addEventListener("click", () => act(toggle, (t.enabled ? "Disabling " : "Enabling ") + s.name,
-            () => systemctl(t.enabled ? "disable" : "enable", "--now", t.unit)));
+            () => systemctl(t.enabled ? "disable" : "enable", "--now", "--", t.unit)));
         schedules.append(el("div", { class: "call" }, el("div", { class: "head" },
             el("strong", null, s.name), el("span", { class: "mono muted" }, s.on_calendar),
             el("span", { class: "muted", style: "margin-left:auto" }, t.enabled ? (t.next ? "next " + when(t.next) : "") : "disabled"),
