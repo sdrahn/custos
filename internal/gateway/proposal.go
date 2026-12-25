@@ -37,8 +37,8 @@ type Proposal struct {
 // Clean makes p one the gateway takes: plain text only (no control or
 // bidirectional formatting characters; line breaks only in the impact),
 // each part cut at the gateway's limits, at most ten entries of each
-// list; a summary always. Entries are dropped from the end until the
-// whole fits in 4 KiB.
+// list; a summary always. Until the whole fits in 4 KiB, the impact is
+// left out, then steps are dropped from the end, and warnings last.
 func (p Proposal) Clean() Proposal {
 	out := Proposal{Summary: clip(plainLine(p.Summary), maxSummary), Impact: clip(plainText(p.Impact), maxImpact)}
 	if out.Summary == "" {
@@ -63,14 +63,17 @@ func (p Proposal) Clean() Proposal {
 			out.Context[k] = v
 		}
 	}
+	// What the model wrote goes first: the impact, then the steps. The
+	// warnings are the host's (a suspected prompt injection), and the
+	// person who decides must not lose them to a long rationale.
 	for out.size() > maxProposal-256 { // room for the JSON around it
 		switch {
+		case out.Impact != "":
+			out.Impact = ""
 		case len(out.Steps) > 0:
 			out.Steps = out.Steps[:len(out.Steps)-1]
 		case len(out.Warnings) > 1:
 			out.Warnings = out.Warnings[:len(out.Warnings)-1]
-		case out.Impact != "":
-			out.Impact = ""
 		default:
 			return out
 		}

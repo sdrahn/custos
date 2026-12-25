@@ -417,6 +417,13 @@ agent does. And the agent holds its activities before their next model or
 tool call and refuses new ones (`409`). Resuming lets them go on. The
 journal has `agent.paused` and `agent.resumed`.
 
+A paused agent stays paused when its process ends and starts again (it
+exits when idle, and its socket starts it for the next request): the
+agent keeps the pause in its state directory
+(`/var/lib/agents/NAME/paused.json`) until it is resumed. If that file
+cannot be read, the agent starts paused and says so in the journal;
+`agent-admin resume NAME` ends it.
+
 ## Stopping, starting and restarting an agent {#stop}
 
 Restart an agent, for example after a credential changed. Its running

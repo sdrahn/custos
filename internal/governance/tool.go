@@ -132,7 +132,7 @@ func (g *Governor) afterTool(tctx agent.ToolContext, t tool.Tool, args, result m
 		af["APPROVAL_ID"], af["OUTCOME"], af["REASON"] = call.ApprovalID, outcome, reasonOf(errText)
 		// The journal's record before the event, as for a pending one.
 		g.log.Log(journal.ApprovalResolved, fmt.Sprintf("Approval %s for %s: %s", call.ApprovalID, call.Tool, outcome), af)
-		g.publish(Event{Kind: EvApprovalResolved, Session: call.Session, Invocation: call.Invocation, CallID: call.CallID, Tool: call.Tool, ApprovalID: call.ApprovalID, Outcome: outcome})
+		g.publish(Event{Kind: EvApprovalResolved, User: g.userOf(call.Invocation), Session: call.Session, Invocation: call.Invocation, CallID: call.CallID, Tool: call.Tool, ApprovalID: call.ApprovalID, Outcome: outcome})
 		g.mu.Unlock()
 		f["APPROVAL_ID"] = call.ApprovalID
 	} else {
@@ -224,7 +224,7 @@ func (g *Governor) OnGatewayLog(_ context.Context, p *mcp.LoggingMessageParams) 
 	// the record.
 	g.log.Log(journal.ApprovalPending, fmt.Sprintf("Waiting for approval %s of %s", n.ApprovalID, n.ToolName()), f)
 	if call != nil {
-		g.publish(Event{Kind: EvApprovalPending, Session: call.Session, Invocation: call.Invocation, CallID: call.CallID, Tool: call.Tool, ApprovalID: n.ApprovalID, ApprovalURL: g.ApprovalURL(n.ApprovalID)})
+		g.publish(Event{Kind: EvApprovalPending, User: g.userOf(call.Invocation), Session: call.Session, Invocation: call.Invocation, CallID: call.CallID, Tool: call.Tool, ApprovalID: n.ApprovalID, ApprovalURL: g.ApprovalURL(n.ApprovalID)})
 	}
 	g.mu.Unlock()
 }
