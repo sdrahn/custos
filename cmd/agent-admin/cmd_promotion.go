@@ -56,12 +56,16 @@ var promotionCommands = []command{
 	{"review", func(a *admin.Admin, args []string) error {
 		fs := flags("review")
 		reason := fs.String("reason", "", "")
+		decision := fs.String("decision", "", "")
 		pos, err := parse(fs, args, 1)
 		if err != nil {
 			return err
 		}
 		if len(pos) >= 5 {
-			return promotion.Review(a, pos[0], pos[1], pos[2], pos[3], pos[4], by(), *reason)
+			return promotion.ReviewDecision(a, pos[0], pos[1], pos[2], pos[3], *decision, pos[4], by(), *reason)
+		}
+		if *decision != "" {
+			return fmt.Errorf("review: --decision goes with a verdict: review NAME CATEGORY ACTIVITY CALL ok|incident --decision ID")
 		}
 		return printJSON(promotion.ReviewQueue(a, pos[0], pos[1:]...))
 	}},

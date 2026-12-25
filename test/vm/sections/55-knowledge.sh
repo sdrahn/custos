@@ -49,9 +49,25 @@ found_none() { summary_has "$1" "done:" && ! summary_has "$1" '"error"' && ! sum
 s=$(run_activity kf "SEARCH custos-test.service")
 check "kf finds no learning that is only proposed" found_none "$s" "$id"
 found_none "$s" "$id" || echo "    | kf: $(jq -r .summary <<<"$s" | head -c 400)"
-check "agent-admin knowledge approve" agent-admin knowledge approve "$id"
-check "journal: knowledge.decided by root" eventually 10 bash -c \
-	"journalctl -o json --all --no-pager --since '@$k_t0' AGENT_EVENT=knowledge.decided | jq -e 'select(.AGENT_KNOWLEDGE == \"$id\" and .AGENT_DECISION == \"approved\" and ._UID == \"0\")' >/dev/null"
+# The knowledge server asks the journal for the agents' records by their
+# units' slice (journald's trusted _SYSTEMD_SLICE).
+check "kl's records have the agents' slice, system-agent.slice" bash -c \
+	"journalctl -o json --all --no-pager --since '@$k_t0' _SYSTEMD_SLICE=system-agent.slice AGENT_NAME=kl AGENT_EVENT=diagnosis.report | grep -q ."
+# A decision is on the text shown: by its digest.
+digest=$(agent-admin knowledge show "$id" | jq -r '.digest // empty')
+check "agent-admin knowledge show gives the learning's digest" test "${#digest}" -eq 64
+check "approve with another digest is refused" not agent-admin knowledge approve "$id" --digest "$(printf '%064d' 0)"
+check "agent-admin knowledge approve, with the digest shown" agent-admin knowledge approve "$id" --digest "$digest"
+check "journal: knowledge.decided by root, with the digest" eventually 10 bash -c \
+	"journalctl -o json --all --no-pager --since '@$k_t0' AGENT_EVENT=knowledge.decided | jq -e 'select(.AGENT_KNOWLEDGE == \"$id\" and .AGENT_DECISION == \"approved\" and ._UID == \"0\" and .AGENT_KNOWLEDGE_SHA256 == \"$digest\")' >/dev/null"
+# A link or a FIFO in the store is no entry: left out, by name.
+ln -s /dev/zero /var/lib/custos/knowledge/k-00000000000000b1.json
+mkfifo /var/lib/custos/knowledge/k-00000000000000b2.json
+check "a link and a FIFO in the store are left out of the list, which ends" bash -c \
+	"timeout 20 agent-admin knowledge list 2>/dev/null | jq -e 'map(.id) | index(\"$id\") != null and index(\"k-00000000000000b1\") == null' >/dev/null"
+check "and are named on standard error" bash -c \
+	"timeout 20 agent-admin knowledge list 2>&1 >/dev/null | grep -c 'left out: learning k-00000000000000b[12]' | grep -qx 2"
+rm -f /var/lib/custos/knowledge/k-00000000000000b1.json /var/lib/custos/knowledge/k-00000000000000b2.json
 s=$(run_activity kf "SEARCH custos-test.service")
 # With no id, the placeholder keeps the check from passing.
 check "approved, kf finds it" summary_has "$s" "${id:-no learning was stored}"
