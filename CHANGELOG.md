@@ -11,6 +11,49 @@ added by the pull request that makes the change. `tools/changelog show`
 prints them as the next release's section; a release writes them here.
 The sections below are released and stay as they are.
 
+## v1.0.0-rc4 — 2026-12-25
+
+The fourth release candidate of Custos 1.0. The code that makes
+OpenShell's policies and the gateway token's provider profile is now a
+public Go package, `pkg/openshell`, so that another program can run its
+agents behind mcp-gateway in OpenShell the way Custos does. The package
+also makes one policy for all the sandboxes of a developer workstation.
+
+Nothing changes for Custos's own agents: they get the same policies and
+profiles as with 1.0.0-rc3. Upgrading from 1.0.0-rc3 needs no change to
+configuration or gateway data. Upgrading from 1.0.0-rc2 is as for
+1.0.0-rc3, from 1.0.0-rc1 as for 1.0.0-rc2, and from 0.9.x as for
+1.0.0-rc1, below.
+
+### Added
+
+- `pkg/openshell`: `Workstation` makes one OpenShell policy for every
+  sandbox of a developer workstation, set with OpenShell's gateway-wide
+  policy lock (`openshell policy set --global`), and the gateway token's
+  provider profile for it. The policy has the gateway's rule, which the
+  lock would otherwise leave out, the caller's own rules (a package
+  index, the services of the agent's environment), and can leave the
+  sandbox user to the image (`ImageUser`). OpenShell resolves the
+  gateway token for the gateway only, and refuses it at another
+  endpoint whose TLS it terminates; the OpenShell suite checks that
+  under the lock. `StablePlaceholder` keeps the token's placeholder
+  when a controller replaces the token (#390, #420).
+- The Go package `github.com/sdrahn/custos/pkg/openshell` makes
+  OpenShell's sandbox policy and the gateway token's provider profile
+  from a `Sandbox` the caller fills, and a developer workstation's
+  gateway-wide policy from a `Workstation`, for a program other than
+  Custos that runs agents behind mcp-gateway, such as a Kubernetes
+  controller (#390). It reads no configuration of Custos. It was
+  `internal/openshell`, which other modules cannot import; Custos's own
+  agents get the same policies and profiles as before.
+- `pkg/openshell`: `Workstation.GatewayAliases` names the gateway's
+  other names and addresses (the short names of its Kubernetes Service,
+  its ClusterIP). `Policy` refuses a rule that reaches the gateway by
+  one of them, or by an endpoint without a host whose `allowed_ips`
+  cover its address, as it refused a rule naming the gateway's host
+  before. A rule's host that is no valid pattern is now refused, where
+  it was let through (#421).
+
 ## v1.0.0-rc3 — 2026-12-16
 
 The third release candidate of Custos 1.0. A chain can now be started
