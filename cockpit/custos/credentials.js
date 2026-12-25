@@ -87,8 +87,8 @@ function credentialUI(a) {
                     const ag = state.agents.find(x => x.name === t);
                     if (!ag || ag.stopped) continue;
                     const u = unitsOf(ag);
-                    if (u.service.startsWith("agent@")) {
-                        await systemctl("try-restart", u.service);
+                    if (u && u.service.startsWith("agent@")) {
+                        await systemctl("try-restart", "--", u.service);
                         restarted.push(t);
                     }
                 }

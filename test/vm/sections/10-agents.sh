@@ -60,6 +60,16 @@ else
 	skip "the agent runs in agent_t (SELinux is not enforcing)"
 fi
 check "journal: agent.start" eventually 10 journal_has t1 agent.start 'true'
+# What the Cockpit page goes by, in place of the agent's own word: systemd
+# for the agent's units, journald's own fields for its records (§10).
+check "systemd says the agent's socket unit is active (systemctl show, as the Cockpit page asks)" \
+	bash -c 'systemctl show -p Id -p ActiveState -p UnitFileState -- agent-openshell@t1.socket agent@t1.socket |
+		awk -v RS= "/(^|\n)Id=agent@t1[.]socket(\n|\$)/ && /(^|\n)ActiveState=active(\n|\$)/ { ok = 1 } END { exit !ok }"'
+check "the journal names the agent's unit among its records' units (journalctl -F)" \
+	eventually 10 bash -c 'journalctl --no-pager -F _SYSTEMD_UNIT | grep -qx agent@t1.service'
+check "the journal selects the agent's records by its unit, or root's (the Cockpit page's matches)" \
+	eventually 10 bash -c 'journalctl --no-pager -o json -n 50 AGENT_CONTRACT=1 _SYSTEMD_UNIT=agent@t1.service + AGENT_CONTRACT=1 _UID=0 |
+		jq -e "select(.AGENT_NAME == \"t1\" and .AGENT_EVENT == \"agent.start\" and ._SYSTEMD_UNIT == \"agent@t1.service\")" >/dev/null'
 
 section Sandbox
 pid=$(main_pid t1)
