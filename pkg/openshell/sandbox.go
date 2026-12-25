@@ -88,7 +88,8 @@ func binaries(paths []string) []binary {
 // run as OpenShell's unprivileged sandbox user, which owns the sandbox's
 // working directory.
 func (s Sandbox) Policy() ([]byte, error) {
-	if _, err := hostPort(s.GatewayURL); err != nil {
+	gw, err := hostPort(s.GatewayURL)
+	if err != nil {
 		return nil, fmt.Errorf("gateway.url: %w", err)
 	}
 	// The gateway's rule comes with the provider (Profile): OpenShell adds
@@ -104,6 +105,15 @@ func (s Sandbox) Policy() ([]byte, error) {
 	// per-request records.
 	var models []endpoint
 	for _, m := range s.Models {
+		// Not the gateway's endpoint, which the model's rule would open
+		// without the MCP inspection; its host on another port is a model's
+		// (both on the sandbox's host).
+		if err := m.checkModel(); err != nil {
+			return nil, err
+		}
+		if (RuleEndpoint{Host: m.Host, Port: m.Port}).reaches(gatewayHostOf(gw.host), gw.port) {
+			return nil, fmt.Errorf("model endpoint %s:%d is the gateway's endpoint, which only the gateway's rule names", m.Host, m.Port)
+		}
 		if s.InspectModels {
 			models = append(models, endpoint{Host: m.Host, Port: m.Port, Protocol: "rest", Enforcement: "enforce", Access: "full"})
 		} else {

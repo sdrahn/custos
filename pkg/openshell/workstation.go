@@ -48,18 +48,40 @@ type Workstation struct {
 	// so is a rule that reaches the gateway: only the gateway's rule
 	// names it, with the MCP inspection. A rule reaches the gateway when an
 	// endpoint names the gateway's host or one of its GatewayAliases (the
-	// same name in any case, the same address, or a glob that matches
-	// one), or has no host and allowed_ips that cover one of their
-	// addresses; with the gateway's port, or no port at all.
+	// same name in any case, with or without the dot that ends a fully
+	// qualified name, the same address, or a glob that matches one), or
+	// has no host and allowed_ips that cover one of their addresses, or
+	// has a host and allowed_ips with exactly one of their addresses (the
+	// address alone, or as a /32 or /128); with the gateway's port, or no
+	// port at all.
+	//
+	// A host with allowed_ips that are wider than the gateway's address
+	// and happen to cover it (a rule for the Services of the cluster, with
+	// the Service network) is not refused: OpenShell matches the host
+	// first, and Policy resolves no name. Whoever can point a name of
+	// their own at the gateway's address reaches the gateway through such
+	// a rule, past the MCP inspection and without the token.
+	//
+	// A host is compared as it is written, so it has one way to be
+	// written: a name in ASCII (an internationalised name as its A-label,
+	// xn--…) with OpenShell's "*", "**" and "?", or an IP address as
+	// net/netip prints it, without brackets or zone. Other glob syntax, an
+	// address in another notation (one number, hexadecimal, leading
+	// zeros), an allowed_ips entry that is neither an address nor a
+	// prefix, and a port outside 1 to 65535 are refused. The Models go
+	// through the same check, and a model host has more than wildcards.
 	Rules []Rule
 	// GatewayAliases are the other names and addresses the sandbox can
 	// reach the gateway by, besides the host of GatewayURL: the short
 	// names of its Kubernetes Service (mcp-gateway.mcp-gateway,
 	// mcp-gateway.mcp-gateway.svc), its ClusterIP. A host name or an IP
-	// address each. Policy looks at names only, and resolves nothing: a
+	// address each, written as a rule's host is (see Rules), without
+	// wildcards. Policy looks at names only, and resolves nothing: a
 	// name that is not here and resolves to the gateway (a CNAME, a
 	// Service of type ExternalName) is not seen, so a rule naming it
-	// reaches the gateway past the MCP inspection. The token does not go
+	// reaches the gateway past the MCP inspection, and so does a rule
+	// whose host is such a name and whose allowed_ips cover the gateway's
+	// address without being exactly it (see Rules). The token does not go
 	// there: OpenShell resolves its placeholder for the gateway's endpoint
 	// only (GatewayRule).
 	GatewayAliases []string
@@ -190,31 +212,50 @@ func (w Workstation) Policy() ([]byte, error) {
 			return nil, err
 		}
 	}
-	var gwHosts []string
+	var gwHosts []gatewayHost
 	if gw.host != "" {
-		gwHosts = append([]string{gw.host}, w.GatewayAliases...)
+		gwHosts = []gatewayHost{gatewayHostOf(gw.host)}
 		for _, a := range w.GatewayAliases {
-			if a == "" || strings.ContainsAny(a, "*?[]/: ") && !isAddr(a) {
+			n := normHost(a)
+			if n == "" || strings.ContainsAny(n, "*?") || checkHost(a) != nil {
 				return nil, fmt.Errorf("gateway alias %q: a host name or an IP address", a)
 			}
+			gwHosts = append(gwHosts, gatewayHostOf(a))
 		}
 	} else if len(w.GatewayAliases) > 0 {
 		return nil, fmt.Errorf("gateway aliases without a gateway URL")
+	}
+	// reaching refuses an endpoint that is not written as Rules says, or
+	// that reaches the gateway.
+	reaching := func(e RuleEndpoint) error {
+		if err := e.check(); err != nil {
+			return err
+		}
+		for _, h := range gwHosts {
+			if e.reaches(h, gw.port) {
+				return fmt.Errorf("%s reaches the gateway's endpoint %s:%d, which only the gateway's rule names (GatewayRule)",
+					e.what(), h.given, gw.port)
+			}
+		}
+		return nil
+	}
+	// The model's rule is the Sandbox's, uninspected unless InspectModels:
+	// its endpoints are no way around the gateway's rule either.
+	for _, m := range w.Models {
+		if err := m.checkModel(); err != nil {
+			return nil, err
+		}
+		if err := reaching(RuleEndpoint{Host: m.Host, Port: m.Port}); err != nil {
+			return nil, fmt.Errorf("model endpoint: %w", err)
+		}
 	}
 	for _, r := range w.Rules {
 		if r.Name == "" || len(r.Endpoints) == 0 || len(r.Binaries) == 0 {
 			return nil, fmt.Errorf("rule %q: a rule needs a name, endpoints and binaries", r.Name)
 		}
 		for _, e := range r.Endpoints {
-			for _, h := range gwHosts {
-				hit, err := e.reaches(h, gw.port)
-				if err != nil {
-					return nil, fmt.Errorf("rule %q: %w", r.Name, err)
-				}
-				if hit {
-					return nil, fmt.Errorf("rule %q: %s reaches the gateway's endpoint %s:%d, which only the gateway's rule names (GatewayRule)",
-						r.Name, e.what(), h, gw.port)
-				}
+			if err := reaching(e); err != nil {
+				return nil, fmt.Errorf("rule %q: %w", r.Name, err)
 			}
 		}
 		if err := add(strings.ReplaceAll(r.Name, "-", "_"), r.doc()); err != nil {
@@ -286,42 +327,160 @@ func (w Workstation) mcp() map[string]any {
 	return map[string]any{"allow_all_known_mcp_methods": true, "versions": orDefault(w.MCPVersions, MCPVersions)}
 }
 
-// reaches tells whether the endpoint covers host:port, where host is a
-// name or an address of the gateway: the same host in any case, the same
-// address, or a glob of OpenShell's that matches it ("*" here also
-// matches dots, which refuses more than OpenShell would let through); an
-// endpoint without a host, when its allowed_ips cover the address. And
-// the port, or no port at all. A glob that is not one is an error.
-func (e RuleEndpoint) reaches(host string, port int) (bool, error) {
-	if e.Host == "" {
-		if !e.allows(host) {
-			return false, nil
-		}
-		return e.onPort(port), nil
-	}
-	h, want := strings.ToLower(e.Host), strings.ToLower(host)
-	ok, err := path.Match(h, want)
-	if err != nil {
-		return false, fmt.Errorf("host %q: not a valid pattern", e.Host)
-	}
-	if !ok && h != want && !sameAddr(h, want) {
-		return false, nil
-	}
-	return e.onPort(port), nil
+// A gatewayHost is a name or an address of the gateway, as a rule's host
+// is compared with it.
+type gatewayHost struct {
+	given string     // as the caller wrote it, for an error
+	name  string     // lower case, without the dot at the end; an address as netip prints it
+	addr  netip.Addr // the address, if it is one: IPv4 for an IPv4-mapped one, without zone
 }
 
-// allows tells whether the endpoint's allowed_ips cover the address
-// host; a name is covered by none.
-func (e RuleEndpoint) allows(host string) bool {
-	a, err := netip.ParseAddr(host)
+func gatewayHostOf(host string) gatewayHost {
+	g := gatewayHost{given: host, name: normHost(host)}
+	if a, err := netip.ParseAddr(g.name); err == nil {
+		g.addr = a.WithZone("").Unmap()
+		g.name = g.addr.String()
+	}
+	return g
+}
+
+// normHost is a host as it is compared: in lower case, without the one
+// dot that ends a fully qualified name.
+func normHost(host string) string {
+	return strings.TrimSuffix(strings.ToLower(host), ".")
+}
+
+// checkHost refuses a host that Policy cannot compare with the gateway's
+// names, because OpenShell or the resolver may read it in another way
+// than Policy does: glob syntax other than "*", "**" and "?" (path.Match
+// has no {a,b} and negates a class with ^ only), a name that is not ASCII,
+// and an IP address that is not written as netip prints it (one number,
+// hexadecimal or octal parts, leading zeros, brackets, a zone).
+func checkHost(host string) error {
+	for _, c := range host {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case strings.ContainsRune("-._:*?", c):
+		case c > 0x7f:
+			return fmt.Errorf("host %q: not a valid pattern: a name is in ASCII (an internationalised name as its A-label, xn--…)", host)
+		default:
+			return fmt.Errorf("host %q: not a valid pattern: %q is neither of a host name nor one of the wildcards * and ?", host, c)
+		}
+	}
+	h := normHost(host)
+	if strings.Contains(h, ":") && !isAddr(h) {
+		return fmt.Errorf("host %q: not a valid pattern: an IPv6 address is written without brackets, zone, port or wildcard", host)
+	}
+	if numeric(h) && !isAddr(h) {
+		return fmt.Errorf("host %q: not a valid pattern: an IPv4 address is written as four decimal numbers without leading zeros", host)
+	}
+	return nil
+}
+
+// numeric tells whether every label of the host is a number as inet_aton
+// reads one (decimal, octal, or hexadecimal after 0x): a resolver takes
+// such a host for an IPv4 address, whatever the number of its parts.
+func numeric(host string) bool {
+	for _, l := range strings.Split(host, ".") {
+		digits := "0123456789"
+		if len(l) > 1 && (l[1] == 'x' || l[1] == 'X') && l[0] == '0' {
+			l, digits = l[2:]+"0", "0123456789abcdefABCDEF"
+		}
+		if l == "" || strings.Trim(l, digits) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// allowedIP is an entry of allowed_ips as a prefix: an address is the
+// prefix of its own length, and an IPv4-mapped prefix (::ffff:10.0.0.0/104)
+// is the IPv4 one (10.0.0.0/8).
+func allowedIP(s string) (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(s)
 	if err != nil {
+		a, err := netip.ParseAddr(s)
+		if err != nil || a.Zone() != "" {
+			return netip.Prefix{}, fmt.Errorf("allowed_ips %q: neither an IP address nor a prefix", s)
+		}
+		p = netip.PrefixFrom(a, a.BitLen())
+	}
+	if p.Addr().Is4In6() && p.Bits() >= 96 {
+		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+	}
+	return p, nil
+}
+
+// check refuses an endpoint that is not written as Workstation.Rules says.
+func (e RuleEndpoint) check() error {
+	if e.Host != "" {
+		if err := checkHost(e.Host); err != nil {
+			return err
+		}
+	}
+	for _, s := range e.AllowedIPs {
+		if _, err := allowedIP(s); err != nil {
+			return err
+		}
+	}
+	if e.Port < 0 || e.Port > 65535 {
+		return fmt.Errorf("%s: port %d is not a port", e.what(), e.Port)
+	}
+	for _, p := range e.Ports {
+		// A port 0 is not "no port": OpenShell may read it as any.
+		if p < 1 || p > 65535 {
+			return fmt.Errorf("%s: port %d in ports is not a port", e.what(), p)
+		}
+	}
+	return nil
+}
+
+// reaches tells whether the endpoint covers the gateway's name or address
+// g on port: the same host in any case, the same address, or a glob of
+// OpenShell's that matches it ("*" here also matches dots, which refuses
+// more than OpenShell would let through); an endpoint without a host,
+// when its allowed_ips cover the address; an endpoint with a host, when
+// its allowed_ips have exactly the address. And the port, or no port at
+// all. The endpoint has passed check.
+func (e RuleEndpoint) reaches(g gatewayHost, port int) bool {
+	if !e.onPort(port) {
+		return false
+	}
+	if e.Host == "" {
+		return e.allows(g, false)
+	}
+	h := normHost(e.Host)
+	if a, err := netip.ParseAddr(h); err == nil {
+		h = a.WithZone("").Unmap().String()
+	}
+	// A pattern that path.Match cannot read matches nothing here; check
+	// has refused it for a Workstation.
+	if ok, _ := path.Match(h, g.name); ok || h == g.name {
+		return true
+	}
+	return e.allows(g, true)
+}
+
+// allows tells whether the endpoint's allowed_ips cover the address g,
+// or, with exact, have just this address; a name is covered by none.
+func (e RuleEndpoint) allows(g gatewayHost, exact bool) bool {
+	if !g.addr.IsValid() {
 		return false
 	}
 	for _, s := range e.AllowedIPs {
-		if p, err := netip.ParsePrefix(s); err == nil && p.Contains(a.Unmap()) {
-			return true
+		p, err := allowedIP(s)
+		if err != nil {
+			continue
 		}
-		if b, err := netip.ParseAddr(s); err == nil && b.Unmap() == a.Unmap() {
+		if exact {
+			if p.Bits() == p.Addr().BitLen() && p.Addr() == g.addr {
+				return true
+			}
+			continue
+		}
+		// An IPv6 prefix shorter than the IPv4-mapped range (::/0) covers
+		// an IPv4 address in its mapped form.
+		if p.Contains(g.addr) || g.addr.Is4() && p.Contains(netip.AddrFrom16(g.addr.As16())) {
 			return true
 		}
 	}
@@ -352,16 +511,17 @@ func (e RuleEndpoint) onPort(port int) bool {
 }
 
 func isAddr(s string) bool {
-	_, err := netip.ParseAddr(s)
-	return err == nil
+	a, err := netip.ParseAddr(s)
+	return err == nil && a.Zone() == ""
 }
 
-// sameAddr tells whether a and b are one IP address, written in two ways
-// (::ffff:10.0.0.1 and 10.0.0.1, or IPv6 in two forms).
-func sameAddr(a, b string) bool {
-	x, err1 := netip.ParseAddr(a)
-	y, err2 := netip.ParseAddr(b)
-	return err1 == nil && err2 == nil && x.Unmap() == y.Unmap()
+// checkModel refuses a model endpoint without a host name: a host that is
+// empty or only wildcards is every host, the gateway's too.
+func (m Endpoint) checkModel() error {
+	if strings.Trim(m.Host, "*?.") == "" {
+		return fmt.Errorf("model endpoint %q: a host name, not only wildcards", m.Host)
+	}
+	return nil
 }
 
 func (r Rule) doc() ruleDoc {
