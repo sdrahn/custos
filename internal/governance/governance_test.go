@@ -39,7 +39,7 @@ func newGov() (*Governor, *journal.Memory) {
 // approval exists at the gateway), but published to nobody.
 func TestNoticeWithoutCall(t *testing.T) {
 	g, log := newGov()
-	ch, cancel := g.Subscribe("s1")
+	ch, cancel := g.Subscribe("", "s1")
 	defer cancel()
 	g.OnGatewayLog(context.Background(), &mcp.LoggingMessageParams{Logger: "mcp-gateway", Level: "notice",
 		Data: "Waiting for approval of zypp/install on the mcp-gateway approvals page (id a-1)."})
@@ -152,7 +152,7 @@ func TestJournalBeforeEvent(t *testing.T) {
 	mem := &journal.Memory{}
 	g := New(cfg, slowLog{mem})
 	g.inflight = append(g.inflight, &Call{Session: "s1", Invocation: "e-1", CallID: "c1", Tool: "zypp__install", State: StateRunning})
-	ch, cancel := g.Subscribe("s1")
+	ch, cancel := g.Subscribe("", "s1")
 	defer cancel()
 	go g.OnGatewayLog(context.Background(), &mcp.LoggingMessageParams{Logger: "mcp-gateway", Level: "notice",
 		Data: "Waiting for approval of zypp/install on the mcp-gateway approvals page (id a-1)."})

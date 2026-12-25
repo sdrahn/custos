@@ -112,7 +112,8 @@ func (g *Governor) modelFields(cctx agent.CallbackContext) journal.Fields {
 // as the model's token count of it is not known). The error stands.
 func (g *Governor) onModelError(cctx agent.CallbackContext, req *model.LLMRequest, err error) (*model.LLMResponse, error) {
 	f := g.modelFields(cctx)
-	f["OUTCOME"], f["REASON"] = "error", err.Error()
+	reason := BoundReason(err.Error())
+	f["OUTCOME"], f["REASON"] = "error", reason
 	if req != nil {
 		n := 0
 		for _, c := range req.Contents {
@@ -127,7 +128,7 @@ func (g *Governor) onModelError(cctx agent.CallbackContext, req *model.LLMReques
 		}
 		f["PROMPT_BYTES"] = strconv.Itoa(n)
 	}
-	g.log.Log(journal.ModelCall, "Model call to "+g.cfg.Model.Name+" failed: "+err.Error(), f)
+	g.log.Log(journal.ModelCall, "Model call to "+g.cfg.Model.Name+" failed: "+reason, f)
 	return nil, nil
 }
 
@@ -138,7 +139,7 @@ func (g *Governor) afterModel(cctx agent.CallbackContext, resp *model.LLMRespons
 	g.uniqueCallIDs(cctx.InvocationID(), resp)
 	f := g.modelFields(cctx)
 	if err != nil {
-		f["OUTCOME"], f["REASON"] = "error", err.Error()
+		f["OUTCOME"], f["REASON"] = "error", BoundReason(err.Error())
 	}
 	if resp != nil && resp.UsageMetadata != nil {
 		f["TOKENS_IN"] = strconv.Itoa(int(resp.UsageMetadata.PromptTokenCount))
