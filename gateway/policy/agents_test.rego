@@ -133,6 +133,20 @@ test_http_agent_stopped_and_paused if {
 		with data.mcp.rbac.bindings as {"users": {}, "groups": {}}
 }
 
+# An agent's subject on a transport that is neither the socket nor the
+# HTTPS listener, or on none, is no agent and nothing else: it gets
+# neither its agent data's permissions nor what a role would give it.
+test_agent_subject_on_another_transport_denied if {
+	every p in [object.union(pp, {"transport": "stdio"}), object.remove(pp, ["transport"])] {
+		authz.decision.effect == "deny" with input as call(p, "zypp", "list_updates", {})
+			with data.mcp.agents as agents("bounded")
+			with data.mcp.rbac.bindings as {"users": {}, "groups": {}}
+		authz.decision.effect == "deny" with input as call(p, "zypp", "list_updates", {})
+			with data.mcp.agents as agents("bounded")
+			with data.mcp.rbac.bindings as {"users": {"agent-patch-pilot": ["admin"]}, "groups": {}}
+	}
+}
+
 # Task categories (CONTRACT.md §6a).
 cat_agent(mode, categories) := {"patch-pilot": {"mode": mode, "categories": categories, "permissions": [
 	{"server": "zypp", "tool": "list_*", "read_only": true},
@@ -197,9 +211,53 @@ test_demoted_category_asks if {
 	cat_effect("supervised", demoted, "zypp", "install_patches", sat_0300_berlin) == "ask"
 }
 
-test_envelope_without_windows_is_always if {
-	always := {"patch-errata": {"mode": "bounded", "envelope": {}}}
-	cat_effect("supervised", always, "zypp", "install_patches", sat_0500_berlin) == "allow"
+# agent-admin promote refuses an envelope without a window. Data edited
+# by hand that has none is never autonomous: every call asks.
+test_envelope_without_windows_asks if {
+	every c in [{"mode": "bounded", "envelope": {}}, {"mode": "bounded", "envelope": {"windows": []}}, {"mode": "bounded"}] {
+		cat_effect("supervised", {"patch-errata": c}, "zypp", "install_patches", sat_0300_berlin) == "ask"
+		cat_effect("supervised", {"patch-errata": c}, "zypp", "install_patches", sat_0500_berlin) == "ask"
+	}
+}
+
+# Agent data edited by hand, with values agent-admin never writes: none
+# of them makes a call autonomous.
+test_envelope_null_asks if {
+	c := {"patch-errata": {"mode": "bounded", "envelope": null}}
+	cat_effect("supervised", c, "zypp", "install_patches", sat_0300_berlin) == "ask"
+}
+
+test_window_with_an_unknown_tz_asks if {
+	c := {"patch-errata": {"mode": "bounded", "envelope": {"windows": [{"from": "00:00", "to": "23:59", "tz": "Mars/Olympus_Mons"}]}}}
+	cat_effect("supervised", c, "zypp", "install_patches", sat_0300_berlin) == "ask"
+}
+
+test_category_entry_that_is_no_object_is_not_bounded if {
+	every mode in ["supervised", "bounded"] {
+		cat_effect(mode, {"patch-errata": "bounded"}, "zypp", "install_patches", sat_0300_berlin) != "allow"
+	}
+}
+
+# read_only counts only as the boolean: as a string it is a permission
+# that changes the system.
+test_read_only_as_a_string_is_not_read_only if {
+	a := {"patch-pilot": {"mode": "supervised", "permissions": [{"server": "zypp", "tool": "list_updates", "read_only": "true"}]}}
+	authz.decision.effect == "ask" with input as call(pp, "zypp", "list_updates", {})
+		with data.mcp.agents as a
+		with data.mcp.rbac.bindings as {"users": {}, "groups": {}}
+	authz.decision.effect == "deny" with input as call(pp, "zypp", "list_updates", {})
+		with data.mcp.agents as {"patch-pilot": object.union(a["patch-pilot"], {"mode": "advisory"})}
+		with data.mcp.rbac.bindings as {"users": {}, "groups": {}}
+}
+
+# paused counts only as the boolean, as agent-admin pause writes it: as
+# a string it is no pause. (On a host whose seal covers agent data, data
+# edited by hand is denied everything anyway.)
+test_paused_as_a_string_is_no_pause if {
+	a := {"patch-pilot": object.union(agents("supervised")["patch-pilot"], {"paused": "true"})}
+	authz.decision.effect == "allow" with input as call(pp, "zypp", "list_updates", {})
+		with data.mcp.agents as a
+		with data.mcp.rbac.bindings as {"users": {}, "groups": {}}
 }
 
 test_window_without_days_or_tz if {
@@ -338,14 +396,16 @@ test_enablement_unknown_state if {
 test_disabled_bounded_category if {
 	a := {"patch-pilot": {
 		"mode": "supervised", "permissions": [{"server": "zypp", "tool": "patch", "category": "patch-errata"}],
-		"categories": {"patch-errata": {"mode": "bounded", "envelope": {"windows": []}}},
+		"categories": {"patch-errata": {"mode": "bounded", "envelope": window}},
 	}}
 	authz.decision.effect == "allow" with input as call(pp, "zypp", "patch", {})
 		with data.mcp.agents as a
 		with data.mcp.rbac.bindings as {"users": {}, "groups": {}}
+		with time.now_ns as sat_0300_berlin
 	authz.decision.effect == "deny" with input as call(pp, "zypp", "patch", {})
 		with data.mcp.agents as object.union(a, {"_enablement": {"state": "diagnostics-only"}})
 		with data.mcp.rbac.bindings as {"users": {}, "groups": {}}
+		with time.now_ns as sat_0300_berlin
 }
 
 # Discovery hides a disabled category's tools: the model is not offered them.
@@ -518,4 +578,50 @@ test_http_issuers_sealed if {
 		with data.mcp.rbac.bindings as {"users": {}, "groups": {}}
 	some r in reasons
 	contains(r, "do not match their seal")
+}
+
+# Custos's and the gateway's own units: changing the state of one is
+# never autonomous, in a promoted category or with the autonomous flag.
+unit_perms := [
+	{"server": "systemd", "tool": "change_unit_state", "category": "config-lifecycle"},
+	{"server": "systemd", "tool": "change_unit_state", "autonomous": true},
+]
+
+unit_effect(perm, tool, args) := e if {
+	a := {"patch-pilot": {
+		"mode": "bounded", "permissions": [perm],
+		"categories": {"config-lifecycle": {"mode": "bounded", "envelope": window}},
+	}}
+	e := authz.decision.effect with input as call(pp, "systemd", tool, args)
+		with data.mcp.agents as a
+		with data.mcp.rbac.bindings as {"users": {}, "groups": {}}
+		with time.now_ns as sat_0300_berlin
+}
+
+test_another_unit_is_autonomous if {
+	every perm in unit_perms {
+		unit_effect(perm, "change_unit_state", {"name": "nginx.service", "action": "restart"}) == "allow"
+	}
+}
+
+test_own_units_always_ask if {
+	every perm in unit_perms {
+		every name in ["mcp-gateway.service", "mcp-opa.service", "custos-demote.service", "custos-demote.timer", "agent@triage.service", "agent-schedule@triage_daily.timer", "agent-openshell@triage.service", "openshell.service", " mcp-gateway.service"] {
+			unit_effect(perm, "change_unit_state", {"name": name, "action": "restart"}) == "ask"
+		}
+	}
+}
+
+test_unit_name_that_is_no_string_asks if {
+	every perm in unit_perms {
+		unit_effect(perm, "change_unit_state", {"name": ["nginx.service"], "action": "restart"}) == "ask"
+		unit_effect(perm, "change_unit_state", {"action": "restart"}) == "ask"
+	}
+}
+
+# Only change_unit_state: another tool's argument of that name is no
+# unit to change.
+test_own_unit_names_of_other_tools_unaffected if {
+	perm := {"server": "systemd", "tool": "list_*", "category": "config-lifecycle"}
+	unit_effect(perm, "list_log", {"name": "mcp-gateway.service"}) == "allow"
 }

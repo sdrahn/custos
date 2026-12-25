@@ -151,6 +151,13 @@ check "the gateway lets ct-triage search the learnings, and only search" bash -c
 	"$(declare -f opa_args); [ \"\$(opa_args ct-triage search knowledge '{\"query\": \"nginx\"}')\" = allow ] &&
 	 [ \"\$(opa_args ct-triage propose knowledge '{}')\" != allow ]"
 check "ct-fix may delegate to no one" bash -c "$(declare -f opa_args); [ \"\$(opa_args ct-fix delegate agents '{\"agent\": \"ct-triage\"}')\" != allow ]"
+# The fixer's config-lifecycle permission names services only (security
+# review 1.0, E1): a target, or an agent's unit, is none of its permissions.
+check "the gateway asks for ct-fix's restart of a service" bash -c \
+	"$(declare -f opa_args); [ \"\$(opa_args ct-fix change_unit_state systemd '{\"name\": \"nginx.service\", \"action\": \"restart\"}')\" = ask ]"
+check "but ct-fix may start no target and restart no agent's unit" bash -c \
+	"$(declare -f opa_args); [ \"\$(opa_args ct-fix change_unit_state systemd '{\"name\": \"rescue.target\", \"action\": \"start\"}')\" = deny ] &&
+	 [ \"\$(opa_args ct-fix change_unit_state systemd '{\"name\": \"agent@ct-triage.service\", \"action\": \"restart\"}')\" = deny ]"
 check "agent-admin compare: each is the same as its template" bash -c \
 	"agent-admin compare ct-triage ct-plan ct-fix | jq -e 'all(.[]; .recorded and .configuration.same and .permissions.same)' >/dev/null"
 check "a second chain ct is refused" not agent-admin chain create ct

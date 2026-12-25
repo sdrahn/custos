@@ -1,13 +1,16 @@
 # What a chain's fixer may do at the gateway (CONTRACT.md §6, §6a).
 # Starting, restarting and reloading are config-lifecycle: an approval
-# each time until it is promoted for a window. Stopping and disabling
-# have no category: an approval every time. The forced and kill actions
-# and enabling are not listed: denied.
+# each time until it is promoted for a window. That permission is for
+# services only: no target, socket or timer, and no instance of a
+# template (name@instance.service, as the agents' own units are), so
+# that a promotion does not reach them. Stopping and disabling have no
+# category: an approval every time. The forced and kill actions and
+# enabling are not listed: denied.
 - {server: systemd, tool: list_loaded_units, read_only: true}
 - {server: systemd, tool: list_log, read_only: true}
 - {server: systemd, tool: get_file, read_only: true}
 - {server: systemd, tool: check_restart_reload, read_only: true}
-- {server: systemd, tool: change_unit_state, category: config-lifecycle, args: {action: '^(start|restart|reload)$'}}
+- {server: systemd, tool: change_unit_state, category: config-lifecycle, args: {name: '^[A-Za-z0-9][A-Za-z0-9:_.-]*\.service$', action: '^(start|restart|reload)$'}}
 - {server: systemd, tool: change_unit_state, args: {action: '^(stop|disable)$'}}
 # The product documentation through the gateway (mcp-docs as the server
 # suse-docs): reading only. Without it, these are never asked.
