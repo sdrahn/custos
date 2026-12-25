@@ -20,22 +20,30 @@ type Def struct {
 	Parameters  any // JSON Schema
 }
 
-// Registry holds the client tools of each session's current run.
+// Registry holds the client tools of each session's current run. A
+// session is a user's: two users may have one of the same id each.
 type Registry struct {
 	mu   sync.Mutex
-	defs map[string][]Def
+	defs map[key]*[]Def
 }
 
-func NewRegistry() *Registry { return &Registry{defs: map[string][]Def{}} }
+type key struct{ user, session string }
 
-// Set offers defs in session until the returned function is called.
-func (r *Registry) Set(session string, defs []Def) (clear func()) {
+func NewRegistry() *Registry { return &Registry{defs: map[key]*[]Def{}} }
+
+// Set offers defs in user's session until the returned function is
+// called. The function removes what this call set, not what a later
+// one did.
+func (r *Registry) Set(user, session string, defs []Def) (clear func()) {
+	k := key{user, session}
 	r.mu.Lock()
-	r.defs[session] = defs
+	r.defs[k] = &defs
 	r.mu.Unlock()
 	return func() {
 		r.mu.Lock()
-		delete(r.defs, session)
+		if r.defs[k] == &defs {
+			delete(r.defs, k)
+		}
 		r.mu.Unlock()
 	}
 }
@@ -51,8 +59,10 @@ func (t toolset) Tools(ctx agent.ReadonlyContext) ([]tool.Tool, error) {
 	t.r.mu.Lock()
 	defer t.r.mu.Unlock()
 	var out []tool.Tool
-	for _, d := range t.r.defs[ctx.SessionID()] {
-		out = append(out, &clientTool{d})
+	if defs := t.r.defs[key{ctx.UserID(), ctx.SessionID()}]; defs != nil {
+		for _, d := range *defs {
+			out = append(out, &clientTool{d})
+		}
 	}
 	return out, nil
 }

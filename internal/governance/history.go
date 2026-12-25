@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/sdrahn/custos/internal/journal"
 )
 
 // HistoryFile is where an agent keeps its ended activities, in its state
@@ -75,4 +77,61 @@ func (g *Governor) saveHistory() {
 	if err != nil {
 		g.historyErr = err.Error()
 	}
+}
+
+// PauseFile is where an agent keeps that it is paused, in its state
+// directory: the launcher exits when idle, and the next one, started by
+// the socket, is paused like the one before (CONTRACT.md §8).
+const PauseFile = "paused.json"
+
+// keptPause is PauseFile's content.
+type keptPause struct {
+	By    string    `json:"by"`
+	Since time.Time `json:"since"`
+}
+
+// KeepPause takes up the pause kept at path and keeps it there from now
+// on. A file that does not exist is no pause. One that cannot be read
+// or does not say who paused is a pause all the same, and the journal
+// says so: what is left of a pause never starts the agent unpaused.
+func (g *Governor) KeepPause(path string) {
+	b, err := os.ReadFile(path)
+	var k keptPause
+	if err == nil {
+		if err = json.Unmarshal(b, &k); err == nil && k.By == "" {
+			err = errors.New("it does not say who paused the agent")
+		}
+	}
+	g.mu.Lock()
+	g.pausePath = path
+	if errors.Is(err, os.ErrNotExist) {
+		g.mu.Unlock()
+		return
+	}
+	g.paused = true
+	g.mu.Unlock()
+	if err != nil {
+		reason := BoundReason(err.Error())
+		g.log.Log(journal.AgentPaused, "Agent paused: the kept pause ("+PauseFile+") cannot be read, so it stays paused until it is resumed: "+reason,
+			journal.Fields{"OUTCOME": "error", "REASON": reason})
+		return
+	}
+	g.log.Log(journal.AgentPaused, "Agent still paused by "+k.By+" since "+k.Since.UTC().Format(time.RFC3339), journal.Fields{"USER": k.By})
+}
+
+// savePause writes the pause, replacing the file at once; g.mu must be
+// held.
+func (g *Governor) savePause(by string) error {
+	if g.pausePath == "" {
+		return nil
+	}
+	b, err := json.Marshal(keptPause{By: by, Since: g.now()})
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(filepath.Dir(g.pausePath), "."+filepath.Base(g.pausePath)+".new")
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, g.pausePath)
 }

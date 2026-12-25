@@ -102,6 +102,8 @@ func New(ctx context.Context, o Options) (*Launcher, error) {
 		if err := l.Governor.Keep(filepath.Join(o.StateDir, governance.HistoryFile)); err != nil {
 			return nil, err
 		}
+		// And so does a pause: an agent that was paused starts paused.
+		l.Governor.KeepPause(filepath.Join(o.StateDir, governance.PauseFile))
 	}
 
 	gw, err := mcptoolset.New(mcptoolset.Config{
@@ -325,6 +327,7 @@ func (l *Launcher) chatOrigin(next http.Handler) http.Handler {
 		}
 		c, _ := peercred.From(r.Context())
 		var body struct {
+			UserID    string `json:"userId"`
 			SessionID string `json:"sessionId"`
 		}
 		r2, err := peekJSON(r, &body)
@@ -334,7 +337,10 @@ func (l *Launcher) chatOrigin(next http.Handler) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), l.cfg.Limits.MaxInvocation())
 		defer cancel()
-		l.Governor.Expect(body.SessionID, governance.Start{Origin: governance.Origin{Kind: "chat", By: c.Name}, Cancel: cancel})
+		// The session is the body's user's (peercred.Guard: the caller,
+		// unless root runs for someone). A run that is refused takes the
+		// registration with it.
+		defer l.Governor.Expect(body.UserID, body.SessionID, governance.Start{Origin: governance.Origin{Kind: "chat", By: c.Name}, Cancel: cancel})()
 		next.ServeHTTP(w, r2.WithContext(ctx))
 	})
 }
