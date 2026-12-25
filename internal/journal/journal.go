@@ -41,6 +41,10 @@ const (
 	PermissionsChanged = "permissions.changed"
 	AgentsStopped      = "agents.stopped"
 	AgentsReleased     = "agents.released"
+	// Root's records of one agent's pause and resume (agent-admin pause,
+	// resume): agent.paused and agent.resumed are the agent's own word.
+	PauseSet     = "pause.set"
+	PauseCleared = "pause.cleared"
 
 	// The bundled diagnostics install (§4a, §6b, §10; draft, O16): the
 	// IDs are reserved by the contract.
@@ -88,6 +92,8 @@ var MessageIDs = map[string]string{
 	PermissionsChanged: "6f3c0e1a9b2d4c58a7e1f2d3c4b5a663",
 	AgentsStopped:      "6f3c0e1a9b2d4c58a7e1f2d3c4b5a664",
 	AgentsReleased:     "6f3c0e1a9b2d4c58a7e1f2d3c4b5a665",
+	PauseSet:           "6f3c0e1a9b2d4c58a7e1f2d3c4b5a666",
+	PauseCleared:       "6f3c0e1a9b2d4c58a7e1f2d3c4b5a667",
 
 	DiagnosisReport:    "6f3c0e1a9b2d4c58a7e1f2d3c4b5a670",
 	DiagnosisFeedback:  "6f3c0e1a9b2d4c58a7e1f2d3c4b5a671",

@@ -181,8 +181,11 @@ var help = sortedHelp([]helpGroup{
 	{"Run by systemd units, not by hand", []helpEntry{
 		{"trigger NAME_SCHEDULE", []string{"Start a schedule's activity (agent-schedule@.service)."}},
 		{"event NAME_EVENT_UNIT", []string{"Start an event's activity for a unit that failed (agent-event@.service)."}},
+		{"stopped", []string{
+			"Say whether the emergency stop is set, for the agents' units (ExecCondition=): exit status 0 when it is not, 1 when it is or the flag cannot be read.",
+		}},
 		{"fence NAME", []string{
-			"Let a systemd agent's unit reach its model endpoint, for this start (agent@.service); the unit denies every other address.",
+			"Let a systemd agent's unit reach its model endpoint, for this start and in place of an earlier start's addresses (agent@.service); the unit denies every other address.",
 		}},
 		{"evaluate", []string{
 			"The demotion evaluator: demote bounded categories whose override rate or rollback conditions say so (custos-demote.timer).",

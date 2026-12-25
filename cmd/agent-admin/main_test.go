@@ -304,3 +304,36 @@ func flat(recs []journal.Record) []string {
 	}
 	return out
 }
+
+// agent-admin stopped, the units' question before a start
+// (ExecCondition=): no error, exit status 0, only when the flag says the
+// agents are not stopped; an error, exit status 1, when they are, and
+// when the flag cannot be read or does not say (security review 1.0, R4).
+func TestStoppedCommand(t *testing.T) {
+	a, _ := admintest.New(t)
+	if err := run(a, []string{"stopped"}); err == nil || !strings.Contains(err.Error(), "cannot be read") {
+		t.Errorf("without the flag's file: %v", err)
+	}
+	if err := run(a, []string{"release-all"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(a, []string{"stopped"}); err != nil {
+		t.Errorf("not stopped: %v", err)
+	}
+	if err := run(a, []string{"stop-all"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(a, []string{"stopped"}); err == nil || !strings.Contains(err.Error(), "the emergency stop is set") {
+		t.Errorf("stopped: %v", err)
+	}
+	flag := a.Path("/etc/mcp-gateway/policy/agents/_control.yaml")
+	if err := os.WriteFile(flag, []byte("_control: {by: alice}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(a, []string{"stopped"}); err == nil || !strings.Contains(err.Error(), "does not say") {
+		t.Errorf("a flag that does not say: %v", err)
+	}
+	if err := run(a, []string{"stopped", "extra", "--no-such"}); err == nil {
+		t.Error("an unknown option")
+	}
+}

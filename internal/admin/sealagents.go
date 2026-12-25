@@ -341,7 +341,14 @@ func (a *Admin) resign(k *ecdsa.PrivateKey, oldPub string, accept map[string]boo
 		return fmt.Errorf("these do not match the seal (changed outside agent-admin): %s; check each (agent-admin show), "+
 			"then accept it as it is with --accept NAME (_http for the token issuers)", strings.Join(refused, ", "))
 	}
-	for _, n := range names {
+	// Each under its lock, as every change of an agent's data: what is
+	// signed is what is there, not what was read before another change.
+	sign := func(n string) error {
+		unlock, err := a.Lock("agent-" + n)
+		if err != nil {
+			return err
+		}
+		defer unlock()
 		d, err := a.ReadGateway(n)
 		if err != nil {
 			return err
@@ -357,6 +364,12 @@ func (a *Admin) resign(k *ecdsa.PrivateKey, oldPub string, accept map[string]boo
 			return err
 		}
 		a.recordData(n, payload)
+		return nil
+	}
+	for _, n := range names {
+		if err := sign(n); err != nil {
+			return err
+		}
 	}
 	issuers, err := a.AgentIssuers()
 	if err != nil {

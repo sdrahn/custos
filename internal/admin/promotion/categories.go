@@ -49,22 +49,29 @@ func Promote(a *admin.Admin, name, cat, by string, p Promotion) error {
 	if p.DespiteReadiness && strings.TrimSpace(p.Reason) == "" {
 		return errors.New("--despite-readiness needs --reason TEXT")
 	}
+	// What the agent's data must say, and the mode the category has.
+	check := func(d *admin.GatewayData) (from string, err error) {
+		if d.Mode == "advisory" {
+			return "", fmt.Errorf("agent %s is advisory, which caps every category: set its mode to supervised first", name)
+		}
+		if !hasCategory(d, cat) {
+			return "", fmt.Errorf("agent %s has no permission in category %s: give it one (permissions, category: %s) first", name, cat, cat)
+		}
+		from = "supervised"
+		if c := d.Categories[cat]; c != nil && c.Mode != "" {
+			from = c.Mode
+		}
+		if from == "bounded" && sameEnvelope(a, d.Categories[cat].Envelope, env) {
+			return "", fmt.Errorf("agent %s: category %s is already bounded with this envelope", name, cat)
+		}
+		return from, nil
+	}
 	d, err := a.ReadGateway(name)
 	if err != nil {
 		return err
 	}
-	if d.Mode == "advisory" {
-		return fmt.Errorf("agent %s is advisory, which caps every category: set its mode to supervised first", name)
-	}
-	if !hasCategory(d, cat) {
-		return fmt.Errorf("agent %s has no permission in category %s: give it one (permissions, category: %s) first", name, cat, cat)
-	}
-	from := "supervised"
-	if c := d.Categories[cat]; c != nil && c.Mode != "" {
-		from = c.Mode
-	}
-	if from == "bounded" && sameEnvelope(a, d.Categories[cat].Envelope, env) {
-		return fmt.Errorf("agent %s: category %s is already bounded with this envelope", name, cat)
+	if _, err := check(d); err != nil {
+		return err
 	}
 	rep, err := Readiness(a, name, cat)
 	if err != nil {
@@ -80,25 +87,37 @@ func Promote(a *admin.Admin, name, cat, by string, p Promotion) error {
 	if len(id) > 18 {
 		id = id[:18]
 	}
+	// The demotion evaluator must run while any category is bounded:
+	// without it nothing demotes the category, so no promotion then.
+	if err := a.Run(nil, "systemctl", "enable", "--now", "custos-demote.timer"); err != nil {
+		return fmt.Errorf("agent %s: category %s is not promoted: custos-demote.timer could not be enabled (%w), and nothing would demote it automatically", name, cat, err)
+	}
 	// To the nanosecond: the review and the evaluator count the records
 	// after it (journal timestamps are microseconds), and a decline in the
 	// same second just before the promotion must not count against it.
 	now := a.Now().UTC().Format(time.RFC3339Nano)
-	if d.Categories == nil {
-		d.Categories = map[string]*category.State{}
-	}
-	d.Categories[cat] = &category.State{Mode: "bounded", Envelope: env, PromotedBy: by + " " + now, Promotion: id}
-	if err := a.WriteGateway(name, d, false); err != nil {
+	// The readiness measures took their time reading the journal: the
+	// data is read again under its lock and checked again, so that a
+	// pause, a lower mode, fewer permissions or a demotion written
+	// meanwhile stay (admin.UpdateGateway).
+	var from string
+	if err := a.UpdateGateway(name, func(d *admin.GatewayData) (bool, error) {
+		var err error
+		if from, err = check(d); err != nil {
+			return false, err
+		}
+		if d.Categories == nil {
+			d.Categories = map[string]*category.State{}
+		}
+		d.Categories[cat] = &category.State{Mode: "bounded", Envelope: env, PromotedBy: by + " " + now, Promotion: id}
+		return false, nil
+	}); err != nil {
 		return err
 	}
 	a.Record(journal.CategoryPromoted, name, fmt.Sprintf("%s promoted %s of agent %s to bounded", by, cat, name), journal.Fields{
 		"CATEGORY": cat, "PROMOTION": id, "MODE_FROM": from, "MODE_TO": "bounded", "BY": by,
 		"REASON": p.Reason, "ENVELOPE_SHA256": category.EnvelopeHash(env), "READINESS": string(readinessJSON),
 	})
-	// The demotion evaluator must run while any category is bounded.
-	if err := a.Run(nil, "systemctl", "enable", "--now", "custos-demote.timer"); err != nil {
-		fmt.Fprintf(a.Out, "agent-admin: custos-demote.timer could not be enabled (%v): nothing demotes %s of %s automatically until it runs\n", err, cat, name)
-	}
 	fmt.Fprintf(a.Out, "agent %s: category %s is bounded within its envelope (promotion %s)\n", name, cat, id)
 	return nil
 }
@@ -109,17 +128,16 @@ func Demote(a *admin.Admin, name, cat, by, reason string) error {
 	if err := host.CheckName(name); err != nil {
 		return err
 	}
-	d, err := a.ReadGateway(name)
-	if err != nil {
-		return err
-	}
-	c := d.Categories[cat]
-	if c == nil || c.Mode != "bounded" {
-		return fmt.Errorf("agent %s: category %s is not promoted", name, cat)
-	}
-	c.Mode = "supervised"
-	c.DemotedBy = by + " " + a.Now().UTC().Format(time.RFC3339Nano)
-	if err := a.WriteGateway(name, d, true); err != nil {
+	var c *category.State
+	if err := a.UpdateGateway(name, func(d *admin.GatewayData) (bool, error) {
+		c = d.Categories[cat]
+		if c == nil || c.Mode != "bounded" {
+			return false, fmt.Errorf("agent %s: category %s is not promoted", name, cat)
+		}
+		c.Mode = "supervised"
+		c.DemotedBy = by + " " + a.Now().UTC().Format(time.RFC3339Nano)
+		return true, nil
+	}); err != nil {
 		return err
 	}
 	a.Record(journal.CategoryDemoted, name, fmt.Sprintf("%s demoted %s of agent %s to supervised", by, cat, name), journal.Fields{

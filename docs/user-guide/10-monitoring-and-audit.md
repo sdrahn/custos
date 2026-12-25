@@ -117,6 +117,7 @@ the past ([chapter 6](06-permissions-and-modes.md#readiness)):
 |---|---|
 | `permissions.changed` | each change of an agent's permissions (`agent-admin permissions`, `create --template`): `AGENT_PERMISSIONS_FROM`, `AGENT_PERMISSIONS_TO` (JSON), `AGENT_BY` |
 | `agents.stopped`, `agents.released` | `stop-all` and `release-all`: `AGENT_BY`, with no `AGENT_NAME` (they concern every agent) |
+| `pause.set`, `pause.cleared` | `agent-admin pause` and `resume` of an agent: `AGENT_BY`. Root's record, besides the agent's own `agent.paused` and `agent.resumed` |
 
 Readiness takes these, as the reviews, only as root wrote them
 (journald's `_UID=0`, and not an OpenShell relay's `_COMM` or unit): an

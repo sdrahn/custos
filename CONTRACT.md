@@ -49,8 +49,8 @@ agent and enriches the record.
 
 | Thing | Value |
 |---|---|
-| agent name | `^[a-z][a-z0-9-]{0,30}[a-z0-9]$`, unique on the host; in an OpenShell sandbox at most 19 characters, OpenShell's limit for a sandbox's name; one of 14 to 19 characters does not begin with `agent-` (§16a) |
-| agent user | `agent-<name>`: a static system user without a password, member of `mcp-users`. It joins `agent-clients` only while the gateway's server `agents` runs its bridge as the delegating agent's user (a definition from before 0.9.17, §9); `agent-admin delegation-setup` takes the agents' users out again. The prefix `agent-` is reserved for agents |
+| agent name | `^[a-z][a-z0-9-]{0,30}[a-z0-9]$`, unique on the host; in an OpenShell sandbox at most 19 characters, OpenShell's limit for a sandbox's name; one of 14 to 19 characters does not begin with `agent-` (§16a). `clients` is reserved: its account would be `agent-clients`, the group of the people who supervise agents (§3) |
+| agent user | `agent-<name>`: a static system user without a password, member of `mcp-users`. It joins `agent-clients` only while the gateway's server `agents` runs its bridge as the delegating agent's user (a definition from before 0.9.17, §9); `agent-admin delegation-setup` takes the agents' users out again. The prefix `agent-` is reserved for agents: `agent-admin create` refuses a name whose user or group `agent-<name>` exists and is not an agent's (none it made: no `/etc/sysusers.d/agent-<name>.conf`) |
 | gateway principal | `sub: agent-<name>`. With the `systemd` backend: `transport: unix`, identified by `SO_PEERCRED`. With the `openshell` backend: `transport: http`, identified by an OAuth bearer token whose subject is `agent-<name>`, from an issuer trusted for agents (§6); the token carries no local-user claim, so the subject stays the principal (§16a). Never by what the agent says |
 | journal identifier | `SYSLOG_IDENTIFIER=agent-<name>`, `AGENT_NAME=<name>` |
 | activity id | unique on the host; in the journal as `AGENT_INVOCATION` |
@@ -126,7 +126,12 @@ Rules for every backend:
   `IPAddressAllow=localhost`), and each start `agent-admin fence NAME`
   (as root, `ExecStartPre=+-`) adds the model endpoint's addresses as
   the host resolves them and the nameservers (`systemctl set-property
-  --runtime`); a failed fence leaves the denial. `openshell`: the
+  --runtime`). It sets the whole list each start: an empty
+  `IPAddressAllow=`, which resets it, then what the unit's files allow
+  (`localhost`, and an administrator's drop-ins), then this start's
+  addresses, so what an earlier start allowed does not stay. A failed
+  fence leaves the denial: the list is reset to the unit's own then
+  too, and when the model is on this host. `openshell`: the
   sandbox's network policy (§16a).
 - **Approvals stay the gateway's.** A backend's own review of policy
   changes (OpenShell's policy prover) is not an approval of an action.
@@ -607,7 +612,8 @@ holds for a bounded category:
   a verdict on the gateway is the evaluator's to act on).
 
 `agent-admin promote` enables `custos-demote.timer` (the package leaves
-it as the presets say). An automatic demotion takes effect as soon as
+it as the presets say) before it promotes, and does not promote when
+that fails: no category is bounded with nothing to demote it. An automatic demotion takes effect as soon as
 the gateway loads the data (§6), and it is recorded with `AGENT_BY`
 `custos-demote` and the trigger as its reason. Pause and
 the emergency stop (§8) still override everything.
@@ -912,7 +918,7 @@ user, who is not necessarily allowed to approve.
 | **Pause** | one agent | the agent data's `paused: true` (the gateway denies every call) **and** `POST /v1/pause` (the host holds activities and refuses new ones) | gateway; host for the graceful part |
 | **Stop** | one agent | by its `lifecycle` (§3a): `systemctl stop agent@<name>.socket agent@<name>.service`, or `openshell sandbox stop <sandbox>` and `systemctl stop agent-openshell@<name>.service` | systemd; OpenShell |
 | **Disable a schedule** | one schedule | `systemctl disable --now agent-schedule@<name>_<schedule>.timer` | systemd |
-| **Emergency stop** | every agent | `/etc/mcp-gateway/policy/agents/_control.yaml` with `_control: {stopped: true}` (the gateway denies every agent everything, on every backend), then stop every agent by its lifecycle and every schedule timer | gateway, systemd, OpenShell |
+| **Emergency stop** | every agent | `/etc/mcp-gateway/policy/agents/_control.yaml` with `_control: {stopped: true}` (the gateway denies every agent everything, on every backend), then stop every agent by its lifecycle and every schedule timer; while the flag is set, no agent's unit starts (`ExecCondition=`, §15), after a reboot either | gateway, systemd, OpenShell |
 
 `agent-admin` implements pause, resume, `stop-all` and `release-all`
 (Part II). An agent the gateway has no data for (another host's, which
@@ -929,7 +935,20 @@ waits for the gateway's OPA to load the flag; `pause` tells the agent's
 host before it writes the gateway's data. A slow or failing OPA delays
 neither, and the command says what is in force. Every intervention is journaled (`agent.paused`,
 `agent.resumed`, `activity.cancel`, the gateway's policy change
-records, systemd's unit records).
+records, systemd's unit records), and `agent-admin` writes root's
+records of them, which do not rest on the agent's word: `pause.set`,
+`pause.cleared`, `agents.stopped`, `agents.released` (§10).
+
+The emergency stop holds until `release-all`, whatever is enabled: the
+units that run an agent or start an activity (`agent@.service`,
+`agent-openshell@.service`, `agent-schedule@.service`,
+`agent-event@.service`) ask for the flag before every start
+(`ExecCondition=agent-admin stopped`), so a socket or a timer that
+starts again at boot brings no agent back. A flag that cannot be read
+or does not say counts as set. `stop-all` fails, naming them, when a
+sandbox could not be stopped (OpenShell refused and does not report it
+stopped), and finds an OpenShell agent by its `openshell.env` where its
+`agent.yaml` does not load.
 
 ## 9. Delegation
 
@@ -1213,6 +1232,8 @@ with `_UID=0`, as well as `SYSLOG_IDENTIFIER=agent-<name>` and
 | `permissions.changed` | `6f3c0e1a9b2d4c58a7e1f2d3c4b5a663` (any change of an agent's permissions: `agent-admin permissions`, `create --template`) |
 | `agents.stopped` | `6f3c0e1a9b2d4c58a7e1f2d3c4b5a664` (`stop-all`; `AGENT_NAME` empty) |
 | `agents.released` | `6f3c0e1a9b2d4c58a7e1f2d3c4b5a665` (`release-all`; `AGENT_NAME` empty) |
+| `pause.set` | `6f3c0e1a9b2d4c58a7e1f2d3c4b5a666` (`agent-admin pause`, once the gateway's data is written; `AGENT_BY`) |
+| `pause.cleared` | `6f3c0e1a9b2d4c58a7e1f2d3c4b5a667` (`agent-admin resume`; `AGENT_BY`) |
 
 Readiness reads `permissions.changed` and `agents.stopped` only as
 root's (`_UID=0`, not the relay's, as every trusted record): an agent that wrote a
@@ -1382,6 +1403,7 @@ aggregation, policy distribution and approvals across hosts) is parked
 | `/etc/systemd/system/agent-schedule@<name>_<schedule>.timer.d/schedule.conf` | root | a schedule's `OnCalendar=` |
 | `/etc/systemd/system/<unit>.d/50-custos-event-<name>_<event>.conf` | root 0644 | an event's `OnFailure=agent-event@<name>_<event>_<unit>.service` on a unit it watches (§14, §15) |
 | `/run/custos/events/<name>_<event>_<unit>` | root 0600 | when the event last started an activity for the unit (gone at boot) |
+| `/run/custos/lock/agent-<name>.lock` | root 0600, the directory 0700 | `agent-admin`'s lock (`flock`) for a change of the agent's gateway data: held from reading the data to writing it, so that two changes at once (a pause while a promotion is written) both hold. A lock not free within 30 s is an error, and nothing is written |
 | `/var/lib/agents/<name>/sessions.db` | agent-`<name>` 0600 | ADK sessions (SQLite) |
 | `/var/lib/agents/<name>/activities.json` | agent-`<name>` 0600 | the ended activities (§5), at most 200 of the last 30 days |
 | `/var/lib/agents/<name>/paused.json` | agent-`<name>` 0600 | `{"by", "since"}` while the host is paused (§8); gone after a resume |
@@ -1390,7 +1412,7 @@ aggregation, policy distribution and approvals across hosts) is parked
 
 ```yaml
 version: 1
-name: patch-pilot                     # = directory = unit instance
+name: patch-pilot                     # = directory = unit instance; not "clients" (§2)
 description: Keeps the host patched.
 model:
   provider: openai                    # openai (any OpenAI-compatible server) | gemini | vertex
@@ -1746,7 +1768,12 @@ runs `agent-launcher serve` with:
   and the rest of the template;
 - `InaccessiblePaths=-/run/mcp-gateway/control.sock` and
   `TemporaryFileSystem=/run/agents:ro` (no control socket, no other
-  agents).
+  agents);
+- `ExecCondition=+/usr/sbin/agent-admin stopped`, as
+  `agent-openshell@.service`, `agent-schedule@.service` and
+  `agent-event@.service` have it: while the emergency stop is set (§8),
+  or its flag cannot be read, the command exits with 1 and systemd
+  skips the start without failing the unit.
 
 The launcher exits after 10 minutes without requests or running
 activities, and the socket starts it again. `agent-schedule@<name>_<schedule>.timer`
@@ -1824,7 +1851,14 @@ for the systemd driver, they say so.
 | token | With `gateway.oauth` (the agent is an OAuth client of the issuer): `agent-admin set-credential <name> gateway-client-secret < secret` creates the provider with runtime credentials, gives OpenShell's gateway the client (`openshell provider refresh configure … --strategy oauth2-client-credentials`, the secret through the environment, never a command line), mints the first token (`provider refresh rotate`; a refused client fails here) and creates the sandbox. OpenShell's gateway then renews the token before it expires (the profile's `refresh`: token URL, scopes, `refresh_before`); it looks for tokens due once a minute (OpenShell 0.1.8), so `refresh_before_seconds` below 90 can let a token expire first, and a sandbox started then has no token: `agent-admin check`, `create` and `edit` note such a value, and an unset one (OpenShell's 300). Each renewal closes the sandbox's open connections, so `refresh_before_seconds` must be at least a minute shorter than the token's lifetime, or the token is renewed at every sweep: drafts for OpenShell set 120, and `check-token` notes a lifetime that does not suit the window. `set-credential` on an agent that has a sandbox stops the relay and deletes the sandbox first (OpenShell keeps a provider a sandbox uses), then makes the provider and the sandbox again; the sandbox's placeholder resolves to the current token per request, so renewals need no restart of the agent. The issuer's client configuration gives the tokens the subject `agent-<name>` and the gateway's audience (the grant sends no audience). `agent-admin idp-client` says what that client must be (for Keycloak, a script that creates it) and `check-token` checks a real token's claims before `set-credential` (§17). Without `gateway.oauth`: `set-credential <name> gateway-token < token` with a static token, which OpenShell does not renew. Either way the token is an OAuth access token for the gateway's audience, subject `agent-<name>`, from an issuer in `_http.yaml` (§6). It carries no claim of the gateway's `local_user_claim`: the gateway maps a token to a local user only for accounts of persons (UID_MIN..UID_MAX) and refuses system accounts, which agents' users are, so the subject stays the principal |
 
 `stop-all` stops the relay units and every OpenShell agent's sandbox by
-name; the gateway's `agents_control` flag denies them like any agent.
+name, and fails for one it could not stop (§8); the gateway's
+`agents_control` flag denies them like any agent.
+
+`gateway.oauth.token_url` is an `https` URL; plain `http` only for
+`localhost` or a loopback address. The client's secret is sent there
+from the host, where `host.openshell.internal` is no name of the host
+(it is one only inside a sandbox). `agent-admin check-token` follows no
+redirect from it.
 
 `edit` (§17) applies the new `agent.yaml` to the sandbox, since the
 sandbox holds what it was created with: the configuration
@@ -1856,7 +1890,7 @@ standard error:
 | Command | Does |
 |---|---|
 | `create NAME --from FILE` | `FILE` `-` (here and for `edit` and `check`) is stdin, so a control plane needs no file of its own. Validates; writes the sysusers.d file and runs `systemd-sysusers`; installs `agent.yaml`; writes the gateway agent data (supervised, no permissions); writes the schedules' timer drop-ins; enables the socket and timers |
-| `edit NAME --from FILE` | validates, replaces `agent.yaml`, syncs schedules (a new schedule's timer is enabled and started, a removed one's disabled; one that stays keeps its state, and restarts for its calendar if it runs); systemd agents: `try-restart agent@<name>.service`; OpenShell agents: the policy, the profile and the sandbox as in §16a (at least `try-restart agent-openshell@<name>.service`). `sandbox.kind` (and `sandbox.openshell_gateway`, `sandbox.openshell_driver`) stay as created |
+| `edit NAME --from FILE` | validates, replaces `agent.yaml`, syncs schedules (a new schedule's timer is enabled and started, a removed one's disabled; one that stays keeps its state, and restarts for its calendar if it runs); systemd agents: `try-restart agent@<name>.service`; OpenShell agents: the policy, the profile and the sandbox as in §16a (at least `try-restart agent-openshell@<name>.service`). `sandbox.kind` (and `sandbox.openshell_gateway`, `sandbox.openshell_driver`) stay as created. Refuses a name that has no agent (no `agent.yaml`) |
 | `create NAME --template TEMPLATE [--from FILE \| BACKEND]` | `create` from a template (§14a): its configuration as `draft` gives it (named `NAME`, with the model defaults, for BACKEND), or `FILE`'s; then the template's permissions and mode in the gateway agent data. The template's `backends` must allow where the agent runs (BACKEND, or `FILE`'s `sandbox.kind`); BACKEND is not given with `--from`. With `--sandbox openshell` it prints what is next: `idp-client`, `check-token` and `set-credential`, which makes the sandbox (§16a) |
 | `chain create NAME [--no-planner] [--supervised-snapshots] [--on-failure UNIT[,UNIT…]]` | a chain of agents from the chain templates (§14a): `NAME-fix`, `NAME-plan` and `NAME-triage`, each created as `create --template` does with the next agent's name filled in and its place recorded, then the planner's `snapshots` promoted as `promote --despite-readiness` does, unless `--supervised-snapshots`. `--no-planner` leaves the planner out. `--on-failure` gives triage the event `unit-failure` on the units. Refused when delegation is off (no `/etc/mcp-gateway/servers.d/agents.yaml`), when one of the agents exists, for a unit an event may not name, or for a category not enabled; on an error, the agents it created are deleted again |
 | `chain events NAME UNIT…\|off` | the units whose failure starts the chain (§14a): triage's event `unit-failure` names them, added if it is missing, its prompt and interval kept; `off` removes it. Its drop-ins follow as at `edit` (§15) |
@@ -1868,7 +1902,7 @@ standard error:
 | `defaults [--from FILE \| --clear]` | the model defaults (§14b), as JSON: `{"model"?: {"provider", "name", "endpoint"?, "credential"?, "temperature"?, "timeout_seconds"?, "max_output_tokens"?, "reasoning_effort"?}}`, needing no root; `--from` checks and replaces them (`FILE` `-` is stdin), `--clear` removes them |
 | `templates` | the templates (§14a), as JSON: `{"transactional", "templates": {"<template>": {"title", "description", "system", "mode", "needs"?, "backends", "needs_openshell"?, "chain"?, "dir", "servers", "categories"?, "envelopes"?, "error"?}}}`, where `chain` is a chain template's role (§14a) and `error` says why one cannot be used (a category not in the catalog, say). Needs no root |
 | `check NAME\|FILE` | validates only; needs no root for a FILE |
-| `mode NAME MODE`, `permissions NAME < list.yaml` | the gateway agent data (§6). Like `pause`, `resume`, `stop-all` and `release-all`, it returns once the gateway's OPA has loaded the change (`stop-all` and `pause` act on the host first, §8) (it reads it back on `/run/mcp-gateway/opa.sock`, for up to 20 s), so the change is in force when the command returns |
+| `mode NAME MODE`, `permissions NAME < list.yaml` | the gateway agent data (§6). Like `pause`, `resume`, `stop-all` and `release-all`, it returns once the gateway's OPA has loaded the change (`stop-all` and `pause` act on the host first, §8) (it reads it back on `/run/mcp-gateway/opa.sock`, for up to 20 s), so the change is in force when the command returns. Every change of an agent's data is made under the agent's lock (§13): it changes the data as it is then, not as it was read before another change |
 | `owners NAME [RULE…]` | sets who may approve the agent's calls besides the servers' approvers (§7), in its agent data; none clears them. Refuses `self` and an agent's own user or group; returns once the gateway's OPA has loaded it |
 | `set-credential NAME CRED < secret` | `systemd-creds encrypt`; for OpenShell agents `gateway-client-secret` or `gateway-token` (§16a) |
 | `delegation-setup [--check]` | brings delegation (§9) to the bridge's account `custos-delegate`: replaces `/etc/mcp-gateway/servers.d/agents.yaml` when it is an unchanged earlier shipped copy (by its digest), reloading the gateway, and keeps one the administrator changed (`kept`, saying what to change). Once the bridge runs as `custos-delegate`, or no `agents.yaml` is there, it takes every agent's user out of `agent-clients` (`gpasswd -d`) and its `m … agent-clients` line out of `/etc/sysusers.d/agent-<name>.conf`. Prints each step as `ok`, `set`, `kept` or, with `--check`, `todo`, changing nothing then. Safe to run again |
@@ -1877,7 +1911,7 @@ standard error:
 | `check-token NAME < secret` | gets a token with the agent's `gateway.oauth` and the secret from standard input (the client credentials grant, as OpenShell does) and checks, one line each (`ok`/`FAIL`): `iss` is `http.issuer` and listed in `_http.yaml`, `sub` is `agent-<name>`, `aud` has `http.audience`, `scope` has each of `http.scopes`, `exp` in the future and at most an hour after `iat`, no `local_user_claim`. Exits 1 on a failure. Not the signature: the gateway checks it |
 | `credentials [NAME…]` | the named agents' credentials, or all agents', as JSON: `{"<name>": {"credentials": [{"name", "stored", "stored_at"?, "used_by": ["model"\|"gateway"], "held_by"?: "openshell"}], "missing": ["<cred>"]}}`. Names only, never a value. A credential the configuration names (`model.credential`; an OpenShell agent's gateway credential) that is not stored is listed with `stored: false` and in `missing`: the agent does not start without it. An OpenShell agent's gateway credential is `held_by` OpenShell, `stored` once its relay's socket is enabled. Needs root (the store is root's) |
 | `remove-credential NAME CRED [--force]` | removes a stored credential; the one `model.credential` names only with `--force`. Refuses `gateway-token` and `gateway-client-secret`, which OpenShell holds |
-| `pause NAME`, `resume NAME` | §8 (gateway data and `/v1/pause`) |
+| `pause NAME`, `resume NAME` | §8 (gateway data and `/v1/pause`), with root's record `pause.set` or `pause.cleared` (§10) |
 | `chat NAME [--thread ID] [--message TEXT]` | a conversation over the agent's AG-UI endpoint (§11), as the caller: each line of standard input is a message of one thread (`--thread`: that one; otherwise a new one), the answer printed as its events come (text, tool calls, approvals pending and resolved, limits); `--message` sends one message and ends. A run that ends in `RUN_ERROR`, or a `409`, makes the exit status 1 |
 | `enable CATEGORY… \| --all` | enables task categories on a `diagnostics-only` or partly enabled host (§6b): writes `_enablement.yaml` and the record `categories.enabled`, and returns once the gateway's OPA has loaded it. The categories start supervised. Refuses a category not in the catalog |
 | `disable CATEGORY… \| --all` | disables task categories again (§6b, #110); `--all` returns the host to `diagnostics-only`. Writes `_enablement.yaml` and the record `categories.disabled`. Refused, naming what is in the way, while an agent has a permission in a category it disables or has one promoted; `diagnostics` is never disabled |
@@ -1892,8 +1926,9 @@ standard error:
 | `knowledge reject ID --reason TEXT` | keeps a learning from agents for good; recorded as `knowledge.decided` |
 | `knowledge expire ID [--reason TEXT]` | takes an approval back; recorded as `knowledge.expired` |
 | `playbooks` | the playbooks (§14c), as JSON: `{"<playbook>": {"title", "description", "needs"?, "steps": [{"tool", "why", "optional"?}], "look_for", "file", "error"?}}`, where `error` says why a file cannot be used. Needs no root |
-| `stop-all`, `release-all` | the emergency stop (§8) and its end. `release-all` starts again the agents' sockets and schedule timers that are enabled: what an administrator disabled stays stopped. Both record who (`_control.by`: the person behind `sudo`, `SUDO_USER`, else `USER`) and when (`at`) |
-| `delete NAME [--keep-state]` | disables and stops units; removes configuration, gateway data, credentials, drop-ins, timers and, unless kept, state. The user stays, since uids are not reused while files may still belong to them |
+| `stop-all`, `release-all` | the emergency stop (§8) and its end. `release-all` starts again the agents' sockets and schedule timers that are enabled: what an administrator disabled stays stopped. Both record who (`_control.by`: the person behind `sudo`, `SUDO_USER`, else `USER`) and when (`at`). `stop-all` exits with 1, naming them, when a sandbox could not be stopped |
+| `stopped` | whether the emergency stop is set, for the units (`ExecCondition=`, §15): exit status 0 when it is not, 1 when it is or `_control.yaml` cannot be read or does not say |
+| `delete NAME [--keep-state]` | disables and stops units; removes configuration, gateway data, credentials, drop-ins, timers and, unless kept, state. The user stays, since uids are not reused while files may still belong to them. An OpenShell agent (by its `agent.yaml`, or its `openshell.env` where that does not load): its sandbox, then, once that is gone, its provider (which holds the gateway credential) and profile; what OpenShell did not delete is an error that names it, after the agent is removed from the host |
 | `trigger NAME_SCHEDULE` | starts the schedule's activity (run by `agent-schedule@.service`) |
 | `event NAME_EVENT_UNIT` | starts the event's activity for a unit that failed, damped (run by `agent-event@.service`, §15) |
 | `list` | the agents |
