@@ -3,6 +3,7 @@ package openshell
 import (
 	"bytes"
 	"slices"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -82,5 +83,44 @@ func TestSandboxEdges(t *testing.T) {
 	}
 	if _, err := (Sandbox{Name: "x"}).Profile(); err == nil {
 		t.Error("profile without a gateway URL")
+	}
+}
+
+// A model endpoint is not the gateway's: the model's rule would open it
+// beside the profile's, uninspected (security review of 1.0.0, O2). The
+// gateway's host on another port is a model's, as with both on the
+// sandbox's host.
+func TestSandboxModelIsNotTheGateway(t *testing.T) {
+	for _, c := range []struct {
+		what, url string
+		m         Endpoint
+		err       string
+	}{
+		{"the gateway's endpoint", "https://gw.example.com:8443/mcp", Endpoint{"gw.example.com", 8443}, "the gateway's endpoint"},
+		{"in another case, with a dot", "https://gw.example.com:8443/mcp", Endpoint{"GW.Example.com.", 8443}, "the gateway's endpoint"},
+		{"a dot in the gateway URL", "https://gw.example.com.:8443/mcp", Endpoint{"gw.example.com", 8443}, "the gateway's endpoint"},
+		{"the scheme's port", "https://gw.example.com/mcp", Endpoint{"gw.example.com", 443}, "the gateway's endpoint"},
+		{"no port", "https://gw.example.com:8443/mcp", Endpoint{"gw.example.com", 0}, "the gateway's endpoint"},
+		{"a glob over the gateway", "https://gw.example.com:8443/mcp", Endpoint{"*.example.com", 8443}, "the gateway's endpoint"},
+		{"the address in another form", "https://10.0.0.1:8443/mcp", Endpoint{"::ffff:10.0.0.1", 8443}, "the gateway's endpoint"},
+		{"both on the host, one port", "https://127.0.0.1:8443/mcp", Endpoint{HostAlias, 8443}, "the gateway's endpoint"},
+		{"every host", "https://gw.example.com:8443/mcp", Endpoint{"*", 0}, "not only wildcards"},
+		{"every host on a port", "https://gw.example.com:8443/mcp", Endpoint{"**", 443}, "not only wildcards"},
+		{"no host", "https://gw.example.com:8443/mcp", Endpoint{"", 443}, "not only wildcards"},
+		{"both on the host, two ports", "https://127.0.0.1:8443/mcp", Endpoint{HostAlias, 8008}, ""},
+		{"the gateway's host, another port", "https://gw.example.com:8443/mcp", Endpoint{"gw.example.com", 443}, ""},
+		{"another host, the gateway's port", "https://gw.example.com:8443/mcp", Endpoint{"models.example.com", 8443}, ""},
+		{"a glob beside the gateway", "https://gw.example.com/mcp", Endpoint{"*-aiplatform.googleapis.com", 443}, ""},
+	} {
+		for _, inspect := range []bool{true, false} {
+			s := Sandbox{Name: "x", GatewayURL: c.url, Models: []Endpoint{{"api.example.org", 443}, c.m}, InspectModels: inspect}
+			b, err := s.Policy()
+			switch {
+			case c.err == "" && (err != nil || !bytes.Contains(b, []byte(c.m.Host))):
+				t.Errorf("%s (%+v): %v\n%s", c.what, c.m, err, b)
+			case c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err) || !strings.Contains(err.Error(), "model endpoint")):
+				t.Errorf("%s (%+v, inspected %v): %v, want an error with %q", c.what, c.m, inspect, err, c.err)
+			}
+		}
 	}
 }
