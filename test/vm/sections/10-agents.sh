@@ -66,6 +66,9 @@ pid=$(main_pid t1)
 # InaccessiblePaths= leaves the name and takes the access away.
 check "the agent cannot reach the gateway's control socket" not nsenter -t "$pid" -m \
 	curl -s --max-time 5 --unix-socket /run/mcp-gateway/control.sock -o /dev/null http://localhost/v1/whoami
+# OPA's socket is not masked: its mode and group keep the agent's user out.
+check "the agent's user cannot reach OPA's socket" not runuser -u agent-t1 -- \
+	curl -s --max-time 5 --unix-socket /run/mcp-gateway/opa.sock -o /dev/null http://opa/v1/data/mcp/agents
 check "the agent sees no agents' sockets" test -z "$(nsenter -t "$pid" -m ls -A /run/agents 2>/dev/null)"
 check "the agent cannot write /etc" not nsenter -t "$pid" -m -S "$(id -u agent-t1)" -G "$(id -g agent-t1)" touch /etc/custos-test
 for p in NoNewPrivileges=yes ProtectSystem=strict ProtectHome=yes PrivateTmp=yes; do

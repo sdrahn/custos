@@ -95,7 +95,7 @@ envelope for promoting them. Templates are in
 | `triage` | any | advisory | looks into a problem you describe: failed units and their logs, disk space, updates, snapshots, the firewall; reports the likely cause and next steps | none |
 | `exposure-watch` | any | advisory | reports the firewall's zones, the services they allow and the running services, weekly | none |
 | `learner` | any | advisory | reads the activities that ended, with their reports and your feedback, and proposes what held up as learnings ([below](#learnings)); daily | none: read-only permissions on the server `knowledge` in `diagnostics`; a learning counts only once you approve it |
-| `service-doctor` | any | supervised | finds failed or flapping units, works out why from their logs, restarts or reloads them; hourly report | start, restart, reload: `config-lifecycle`; stop, disable: an approval every time |
+| `service-doctor` | any | supervised | finds failed or flapping units, works out why from their logs, restarts or reloads them; hourly report | start, restart, reload of a service: `config-lifecycle`; stop, disable: an approval every time |
 | `patch-pilot` | classic | supervised | lists the updates, takes a snapper snapshot, installs them with zypp one package at a time; a report on working days | install and snapshot: `patch-errata`; restart a service: `config-lifecycle` |
 | `patch-pilot-transactional` | transactional | supervised | updates an immutable system into a new snapshot with mcp-server-tukit; a report on working days | update, clean up: `patch-errata`; reboot, apply, rollback: an approval every time |
 | `disk-watch` | classic | supervised | reports file systems more than 85 % full and old snapper snapshots that could go; daily | deleting snapshots: an approval every time |
@@ -105,6 +105,12 @@ envelope for promoting them. Templates are in
 ones (SLE Micro, Leap Micro, a transactional SLES) have a read-only one
 and are updated with transactional-update. `agent-admin templates`
 says which this system is.
+
+The `config-lifecycle` permission of `service-doctor`, `patch-pilot` and
+a chain's fixer is for services only: no target, socket or timer, and no
+instance of a template (`name@instance.service`, as the agents' own
+units are). For an agent created before 1.0.0, see
+[below](#compare-template).
 
 ```bash
 agent-admin templates                                   # the templates, as JSON
@@ -330,6 +336,14 @@ It takes over the template's description, instruction, servers and
 tools, limits, interaction, and permissions. An applied configuration
 restarts the agent, as `edit` does. Applying permissions is refused for a
 task category that is not enabled, as `create --template` is.
+
+An agent created from `service-doctor`, `patch-pilot` or a chain's
+fixer before 1.0.0 has a `config-lifecycle` permission that names the
+action and no unit. Promoted, it would be for every unit: `rescue.target`
+and another agent's unit too. The templates now name services only
+(`name: '^[A-Za-z0-9][A-Za-z0-9:_.-]*\.service$'`). `agent-admin compare
+NAME` shows the difference, and `agent-admin apply-template NAME
+--permissions` gives the agent the template's permission.
 
 In Cockpit: **Custos**, **Agents**, the agent, **Template**: **Compare
 with the template** shows both differences. **Use the template's

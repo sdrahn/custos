@@ -50,6 +50,13 @@ test_untrusted_issuer if {
 	reason(a, t.pp_http("https://idp.example"), "zypp", "list_updates") == "an agent's subject from an issuer not trusted for agents"
 }
 
+test_another_transport if {
+	a := t.agents("bounded")
+	want := "an agent's subject on a transport that is not an agent's (the gateway's socket, or its HTTPS listener)"
+	reason(a, object.union(t.pp, {"transport": "stdio"}), "zypp", "list_updates") == want
+	reason(a, object.remove(t.pp, ["transport"]), "zypp", "list_updates") == want
+}
+
 # Diagnostics-only (§6b): a call a permission of a disabled category
 # names says so; one no permission names stays "no matching permission".
 test_category_not_enabled if {
@@ -57,6 +64,16 @@ test_category_not_enabled if {
 	reason(a, t.pp, "zypp", "patch") == "task category patch-errata is not enabled on this host (diagnostics-only): agent-admin enable patch-errata"
 	reason(a, t.pp, "systemd", "restart_unit") == "task category config-lifecycle is not enabled on this host (diagnostics-only): agent-admin enable config-lifecycle"
 	reason(a, t.pp, "zypp", "list_updates") == "permissions without a task category are not enabled on this host (diagnostics-only)"
+	reason(a, t.pp, "fs", "read_file") == "no matching permission"
+}
+
+# A permission that names a server only names each of its tools.
+test_category_not_enabled_permission_without_a_tool if {
+	a := {
+		"patch-pilot": {"mode": "supervised", "permissions": [{"server": "zypp", "category": "patch-errata"}]},
+		"_enablement": {"state": "diagnostics-only", "enabled": ["diagnostics"]},
+	}
+	reason(a, t.pp, "zypp", "patch") == "task category patch-errata is not enabled on this host (diagnostics-only): agent-admin enable patch-errata"
 	reason(a, t.pp, "fs", "read_file") == "no matching permission"
 }
 
