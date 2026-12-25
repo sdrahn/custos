@@ -290,7 +290,7 @@ by `SO_PEERCRED`.
 | `GET /v1/activities` | supervisors, root | `{"activities": [activity…]}`, running first, then ended, newest first. Ended activities, with their reports, outlive the host process (an idle exit, a restart): the reference host keeps up to 200 of the last 30 days in its state directory (§13) |
 | `GET /v1/playbooks` | supervisors, root | the host's playbooks (§14c) as this agent may run them now: `{"playbooks": {"<name>": {"title", "description"?, "runnable", "missing"?, "error"?}}}`; `runnable` when the gateway offers it the tool of every step that is not `optional`, else `missing` names the tools it lacks; `error` for a file that does not parse. `502` when the gateway's tools cannot be listed |
 | `GET /v1/activities/{id}` | supervisors, root; an agent only for activities it delegated, activities that handed work over to it (`calls[].delegated_to`, §4) and its own (through the bridge, to hand its report over, §9) | one activity |
-| `POST /v1/activities` | root (schedules, events, api); supervisors (`api`); agents (`delegation`, §9) | `{"prompt", "session"?, "user"? (root only), "origin"? (root only), "trace"? (agents only), "report"? (the delegation bridge only, §9), "wait"?, "playbook"? (§14c; draft, O16), "unit"? (with `playbook`: the systemd unit it is about, §14c)}`: `202 {"id","session"}`, or with `wait` the ended activity; `400` for a `unit` that is no unit name or comes without `playbook`; `409` while paused |
+| `POST /v1/activities` | root (schedules, events, api); supervisors (`api`); agents (`delegation`, §9) | `{"prompt", "session"?, "user"? (root only), "origin"? (root only), "trace"? (agents only), "report"? (the delegation bridge only, §9), "wait"?, "playbook"? (§14c; draft, O16), "unit"? (with `playbook`: the systemd unit it is about, §14c)}`: `202 {"id","session"}`, or with `wait` the ended activity; `400` for a `unit` that is no unit name or comes without `playbook`, and for a trace of the caller's whose `root_agent` is no agent name or whose activities are no ids (§9); `409` while paused |
 | `POST /v1/activities/{id}/cancel` | root; the activity's user or originator | ends a running activity: `204`, `409` if not running |
 | `POST /v1/pause`, `POST /v1/resume` | root | holds every activity before its next model or tool call and refuses new ones (§8) / lets them go on |
 
@@ -922,7 +922,12 @@ user, who is not necessarily allowed to approve.
 
 `agent-admin` implements pause, resume, `stop-all` and `release-all`
 (Part II). An agent the gateway has no data for (another host's, which
-the gateway denies everything anyway) is paused by its host alone. The emergency stop works even if an agent's host ignores
+the gateway denies everything anyway) is paused by its host alone. A
+host's pause holds until a resume, also when the agent's process ends
+and starts again in between (an idle exit, §5, a crash, a restart of its
+service): the host starts paused. The launcher keeps the pause in the
+agent's state directory (`paused.json`, §13); a kept pause that cannot
+be read is a pause, and the journal's `agent.paused` says why. The emergency stop works even if an agent's host ignores
 everything: the gateway denies the calls, and systemd stops the
 processes. Neither waits for the other: `stop-all` writes the flag,
 stops every unit (agents, schedules, events) and sandbox, and only then
@@ -985,6 +990,14 @@ delegation itself needs an approval unless it is marked `read_only`.
    delegation, by: agent-<parent>}`. It believes
    the trace only when `parent_agent` is that caller, and otherwise
    records the activity without a parent.
+   The rest of a trace it believes (`root_agent`, `root_activity`,
+   `parent_activity`) is the delegating agent's statement: the callee
+   cannot check it, records it as stated, and takes it only in the
+   form of what it names: an agent's name (§2) and activity ids
+   (letters, digits, `-`, `_` and `.`, at most 128 bytes). A trace of
+   another form is refused with `400`. That each link of a chain is
+   what the next one states shows in the gateway's audit, which has
+   every delegation call with its caller.
 4. The callee works as **its own principal**, under its own mode,
    permissions and approvals. Delegation never lends one agent's rights
    to another.
@@ -1393,6 +1406,7 @@ aggregation, policy distribution and approvals across hosts) is parked
 | `/run/custos/lock/agent-<name>.lock` | root 0600, the directory 0700 | `agent-admin`'s lock (`flock`) for a change of the agent's gateway data: held from reading the data to writing it, so that two changes at once (a pause while a promotion is written) both hold. A lock not free within 30 s is an error, and nothing is written |
 | `/var/lib/agents/<name>/sessions.db` | agent-`<name>` 0600 | ADK sessions (SQLite) |
 | `/var/lib/agents/<name>/activities.json` | agent-`<name>` 0600 | the ended activities (§5), at most 200 of the last 30 days |
+| `/var/lib/agents/<name>/paused.json` | agent-`<name>` 0600 | `{"by", "since"}` while the host is paused (§8); gone after a resume |
 
 ## 14. Agent configuration (`agent.yaml`)
 
