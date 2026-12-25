@@ -36,7 +36,8 @@
 # CONTRACT.md §16a) an agent is a token with subject agent-<name> from an
 # issuer listed in data.mcp.agents._http.issuers (agents/_http.yaml,
 # none by default): that issuer issues agent-<name> subjects to agents
-# only. Such a subject from any other issuer is denied everything.
+# only. Such a subject from any other issuer, or on any other transport,
+# is denied everything.
 # data.mcp.agents._control.stopped (agents/_control.yaml, agent-admin
 # stop-all) denies every agent everything: the emergency stop.
 # data.mcp.agents._enablement (agents/_enablement.yaml, agent-admin
@@ -213,6 +214,7 @@ autonomous_now(p) if {
 	not has_category(p)
 	agent_mode == "bounded"
 	p.autonomous == true
+	not own_unit_change
 }
 
 autonomous_now(p) if {
@@ -220,6 +222,27 @@ autonomous_now(p) if {
 	permission_mode(p) == "bounded"
 	in_envelope(agent_categories[p.category])
 	rate_valid(agent_categories[p.category])
+	not own_unit_change
+}
+
+# Custos's and the gateway's own units (agent@…, agent-schedule@…,
+# agent-openshell@…, custos-demote, mcp-gateway, mcp-opa, openshell):
+# changing the state of one is never autonomous. Restarting the gateway
+# drops its rate counters and pending approvals, and another agent's
+# unit is not this agent's to start. The call asks for an approval, in a
+# promoted category too, where a permission names it at all; so does one
+# whose unit name is no string.
+own_unit_change if {
+	not input.discovery
+	input.action == "tools.call"
+	input.resource.server == "systemd"
+	input.resource.name == "change_unit_state"
+	not other_unit_named
+}
+
+other_unit_named if {
+	is_string(input.args.name)
+	not regex.match(`^\s*(mcp-|custos-|agent|openshell)`, input.args.name)
 }
 
 # The envelope's rate (§6a, O12): {calls: N, per: 1s | 1m | 1h}, the
@@ -257,11 +280,10 @@ with_envelope_rate(q, p) := q if {
 
 # The envelope's windows (§6a): outside them a bounded category acts as
 # supervised. Each window: days (mon … sun; all if absent), from and to
-# ("HH:MM", from before to) in tz (an IANA zone; UTC if absent).
-in_envelope(c) if {
-	count(object.get(object.get(c, "envelope", {}), "windows", [])) == 0
-}
-
+# ("HH:MM", from before to) in tz (an IANA zone; UTC if absent). An
+# envelope without a window (agent-admin promote refuses one, so only
+# data edited by hand has it) has no time at which the category acts
+# without an approval.
 in_envelope(c) if {
 	some w in c.envelope.windows
 	in_window(w, time.now_ns())
@@ -303,6 +325,15 @@ agent_denials contains "an agent's subject from an issuer not trusted for agents
 	not agent_issuer
 }
 
+# An agent's subject on a transport that is neither the socket nor the
+# HTTPS listener, or on none: no agent either, whatever a role gives it.
+agent_denials contains "an agent's subject on a transport that is not an agent's (the gateway's socket, or its HTTPS listener)" if {
+	startswith(input.principal.sub, "agent-")
+	not agent_transport
+}
+
+agent_transport if input.principal.transport in {"unix", "http"}
+
 # An issuer _http.yaml lists, which the seal does not cover.
 agent_denials contains "the agents' token issuers (_http.yaml) do not match their seal (changed outside agent-admin): no issuer is trusted until an administrator checks them and accepts them (agent-admin seal --agents --accept _http)" if {
 	input.principal.transport == "http"
@@ -331,11 +362,12 @@ agent_denials contains sprintf("the mode %v of task category %s is unknown", [c.
 }
 
 # Pause and emergency stop. Discovery keeps the tools listed, so the
-# agent's tool list survives a pause.
+# agent's tool list survives a pause. agent-admin writes paused as true
+# or false; any other value (data edited by hand) is a pause, not none.
 agent_denials contains "the agent is paused (agent-admin resume)" if {
 	agent_principal
 	not input.discovery
-	agent_data.paused == true
+	object.get(agent_data, "paused", false) != false
 }
 
 # The agent's data does not match the seal: everything is denied, as on
@@ -402,11 +434,12 @@ unusable_naming contains p if {
 }
 
 # A permission names the request: its server and target, as the gateway
-# matches them (its arguments aside).
+# matches them (its arguments aside). A permission without the target
+# (a server only) names every one of the server's.
 names_request(p) if {
 	field := target_field[input.action]
 	server_ok(p)
-	glob.match(expand_glob(p[field]), null, input.resource.name)
+	glob.match(expand_glob(object.get(p, field, "*")), null, input.resource.name)
 }
 
 # Reviews of autonomous actions (§6a) by the gateway's approvers
@@ -414,7 +447,8 @@ names_request(p) if {
 # bounded category makes without an approval becomes a review item once
 # it ran, for whoever may decide the agent's calls on its server (the
 # servers' approvers and the agent's owners). An unreviewed item expires
-# after a week. An older gateway ignores the rule.
+# after a week. An older gateway ignores the rule. Reviews are of tool
+# calls: a category's calls are counted by their tool (§6a).
 review_wanted if {
 	agent_principal
 	not input.discovery

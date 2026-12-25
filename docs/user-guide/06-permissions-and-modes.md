@@ -73,6 +73,16 @@ Rules:
   its command line. The agent is never asked.
 - **Unlisted tools are denied.** The gateway also hides them from the
   agent.
+- **Name the units of a permission that may run on its own.** A
+  permission for `change_unit_state` with `autonomous: true` or in a
+  category, and without `name` in its `args`, is for every unit once it
+  runs without an approval: targets such as `rescue.target` too. Write
+  the patterns from `^` to `$`.
+- **Custos's and the gateway's own units always ask.** Changing the
+  state of a unit whose name begins with `mcp-`, `custos-`, `agent` or
+  `openshell` (`mcp-gateway.service`, `agent@web-doctor.service`) needs
+  an approval each time, also in `bounded` mode and in a promoted
+  category.
 
 ## Choosing permissions for a task {#examples}
 
@@ -501,7 +511,9 @@ The module `agents.rego` (`/usr/share/mcp-gateway/policy/custos/agents.rego`)
 turns each permission of an agent principal into a gateway permission.
 Read-only ones are kept as they are. Autonomous ones are kept as they are
 in `bounded` mode, and so are the permissions of a promoted category
-within one of its windows. Every other one gets `require_approval: true` with the
+within one of its windows (a category without a window never is). A
+change of the state of one of Custos's or the gateway's own units is
+never kept as it is. Every other one gets `require_approval: true` with the
 channel `oob` in `supervised` and `bounded` mode, and is left out in
 `advisory` mode. It denies an agent everything when:
 
@@ -510,7 +522,8 @@ channel `oob` in `supervised` and `bounded` mode, and is left out in
 - it is paused, or the emergency stop is on;
 - a gateway role is bound to its user;
 - it comes over HTTPS with a token from an issuer not listed for agents
-  ([chapter 11](11-openshell.md#issuers)).
+  ([chapter 11](11-openshell.md#issuers)), or over anything but the
+  gateway's socket and its HTTPS listener.
 
 The gateway's audit records each decision with the principal
 `agent-<name>`.
