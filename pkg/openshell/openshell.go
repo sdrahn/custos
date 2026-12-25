@@ -107,6 +107,9 @@ func hostPort(raw string) (hp, error) {
 		if port, err = strconv.Atoi(p); err != nil {
 			return hp{}, err
 		}
+		if port < 1 || port > 65535 {
+			return hp{}, fmt.Errorf("%q: port %d is not a port", raw, port)
+		}
 	}
 	h := u.Hostname()
 	if h == "localhost" || (net.ParseIP(h) != nil && net.ParseIP(h).IsLoopback()) {
