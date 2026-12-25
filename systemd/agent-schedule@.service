@@ -8,6 +8,13 @@ Documentation=https://github.com/sdrahn/custos/blob/main/CONTRACT.md
 
 [Service]
 Type=oneshot
+# Not while the emergency stop is set (agent-admin stop-all, CONTRACT.md
+# §8): the flag is asked for before every start, so that an enabled
+# socket or timer does not bring an agent back after a reboot. systemd
+# skips the unit, without failing it, when ExecCondition= exits with 1
+# to 254, which agent-admin does when the stop is set and when the flag
+# cannot be read.
+ExecCondition=/usr/sbin/agent-admin stopped
 ExecStart=/usr/sbin/agent-admin trigger %i
 NoNewPrivileges=yes
 ProtectSystem=strict

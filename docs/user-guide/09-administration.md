@@ -756,8 +756,12 @@ agent-admin release-all
 `/etc/mcp-gateway/policy/agents/_control.yaml`: once the gateway has
 it, it denies every agent everything, on every backend. Then it stops
 every agent's socket and service, every OpenShell sandbox and every
-schedule timer. An agent started by hand afterwards is still denied by
-the gateway. `release-all` sets `stopped: false`, recording who released
+schedule timer. It exits with 1 and names a sandbox it could not stop.
+While the stop is set, no agent starts: each agent's unit, each
+schedule's and each event's asks for the flag first (`agent-admin
+stopped`), so nothing comes back after a reboot or when started by
+hand, and the gateway denies every call besides. `release-all` sets
+`stopped: false`, recording who released
 it, and starts again every agent's socket and schedule timer that is
 enabled: an agent or a schedule you disabled stays stopped. Paused
 agents stay paused. In Cockpit: **Stop all agents** in the header, and

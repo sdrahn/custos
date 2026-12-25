@@ -35,6 +35,8 @@ rm -f "$slow"
 cli=$(agent-admin chat t1 --message PROBE 2>&1)
 check "agent-admin chat --message prints the answer with its tool call" grep -q '^  \[tool\] ' <<<"$cli" ||
 	head -n 10 <<<"$cli" | sed 's/^/    | /'
+check "agent-admin chat marks the agent's text: every other line starts with '| '" bash -c \
+	'grep -q "^| " <<<"$1" && ! grep -vE "^(\| |\|$|  \[)" <<<"$1" | grep -q .' _ "$cli"
 check "agent-admin chat takes one message per line of standard input" bash -c \
 	"printf 'hello\n\nhello\n' | agent-admin chat t1 >/dev/null"
 check "agent-admin chat refuses an agent without a socket" not agent-admin chat no-such-agent --message hello

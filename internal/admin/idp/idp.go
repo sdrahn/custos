@@ -336,14 +336,24 @@ func CheckToken(a *admin.Admin, name string, secretIn io.Reader) error {
 
 // mintToken asks the issuer for a token with the client credentials grant.
 func mintToken(c *http.Client, o *config.OAuth, secret string) (string, error) {
-	if c == nil {
-		c = &http.Client{Timeout: 30 * time.Second}
+	// No redirect is followed: the request carries the client's secret
+	// (Authorization: Basic), which a 307 or 308 would send on to
+	// wherever the answer points, another port or scheme of the host
+	// included (security review 1.0, O6).
+	hc := &http.Client{Timeout: 30 * time.Second}
+	if c != nil {
+		*hc = *c
 	}
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	c = hc
 	cc := clientcredentials.Config{ClientID: o.ClientID, ClientSecret: secret, TokenURL: o.TokenURL,
 		Scopes: o.Scopes, AuthStyle: oauth2.AuthStyleInHeader}
 	tok, err := cc.Token(context.WithValue(context.Background(), oauth2.HTTPClient, c))
 	var refused *oauth2.RetrieveError
 	switch {
+	case errors.As(err, &refused) && refused.Response != nil && refused.Response.StatusCode/100 == 3:
+		return "", fmt.Errorf("the issuer's token endpoint %s answered with a redirect (%s): the client's secret is not sent on; "+
+			"set gateway.oauth.token_url to the endpoint itself", o.TokenURL, refused.Response.Status)
 	case errors.As(err, &refused):
 		why := strings.TrimSpace(refused.ErrorCode + " " + refused.ErrorDescription)
 		if why == "" {
