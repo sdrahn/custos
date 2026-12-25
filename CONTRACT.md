@@ -336,9 +336,15 @@ the host never writes itself:
   listed in `/etc/mcp-gateway/policy/agents/_http.yaml`
   (`_http: {issuers: [...]}`, none by default; `agent-admin issuers`
   writes it, §17); that issuer gives such
-  subjects to agents only. An `agent-*` subject from any other issuer is
-  denied everything. Modes, pause and the emergency stop are the same on
-  both.
+  subjects to agents only. An `agent-*` subject from any other issuer, or
+  on any other transport, is denied everything. Modes, pause and the
+  emergency stop are the same on both.
+- **Custos's and the gateway's own units always ask.** A call of the server `systemd`'s
+  `change_unit_state` on a unit of Custos or the gateway (its `name`
+  begins with `mcp-`, `custos-`, `agent` or `openshell`, or is no
+  string) never runs without an approval: not with `autonomous: true`,
+  and not in a promoted category (§6a). A permission still has to name
+  the call.
 - The rules are a Rego module added to the gateway's shipped policy
   (`mcp.authz`: `perms` and `denied`), installed as
   `/usr/share/mcp-gateway/policy/custos/agents.rego`. The gateway
@@ -346,7 +352,8 @@ the host never writes itself:
   their tool lists changed.
 - Each denial the module causes has a reason (`deny_reasons`): the
   agent is paused, the emergency stop, no agent data, an unknown mode, a
-  role bound to the agent's user, an issuer not trusted for agents. A
+  role bound to the agent's user, an issuer not trusted for agents, a
+  transport that is not an agent's. A
   call that a permission of the agent data names but that is no
   permission now is explained (`unmatched_reasons`): its task category is
   not enabled on this host (§6b), a diagnostics permission that is not
@@ -451,7 +458,7 @@ envelope:
 
 | Part | Enforced by | Outside it |
 |---|---|---|
-| `windows` | the gateway's policy (`time.now_ns()` in the agents module); at least one is required. Each has `days` (`mon` … `sun`; every day if absent), `from` and `to` (`HH:MM`, `from` before `to`: a window across midnight is two windows) and `tz` (an IANA zone; `UTC` if absent) | the call needs an approval, as supervised |
+| `windows` | the gateway's policy (`time.now_ns()` in the agents module); at least one is required, and a category whose envelope has none is supervised at all times. Each has `days` (`mon` … `sun`; every day if absent), `from` and `to` (`HH:MM`, `from` before `to`: a window across midnight is two windows) and `tz` (an IANA zone; `UTC` if absent) | the call needs an approval, as supervised |
 | `rate` | the gateway: its `approval_over_rate` obligation (`"20/h"`; its requirement R6, mcp-gateway 1.15) on each of the category's permissions while they act without an approval, a sliding-window counter per agent and tool that it keeps in memory. `calls` is 1 or more; `per` is `1s`, `1m` or `1h` (the gateway counts per second, minute or hour); calls that need an approval anyway are not counted, nor is a call approved over the rate. A rate the policy cannot read makes the category supervised | the call needs an approval, for that call only (scope `once`), which names the rate reached (`over_rate`); reaching it three times within a day demotes the category (below) |
 | `rollback` | the demotion evaluator (below), outside the agent. `tool_error`: a call of the category made without an approval since the promotion failed: the gateway's `mcp-result` for it is `tool_error`, `error` or `timeout` (its requirement R2; a call allowed by a grant is approved), or its `tool.result` is an error; `limit_exceeded`: an activity with such a call reached a limit; `health_check_failed`: `health_check` exited non-zero. `on` names at least one; `health_check` is given exactly when `health_check_failed` is | the category is demoted |
 

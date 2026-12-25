@@ -2,7 +2,9 @@
 # is read-only. Installing and the snapshot before it are patch-errata:
 # supervised (an approval each time) until that category is promoted
 # with an envelope (envelopes/patch-errata.yaml). Restarting a service
-# is config-lifecycle and needs an approval.
+# is config-lifecycle and needs an approval. That permission is for
+# services only: no target, socket or timer, and no instance of a
+# template (name@instance.service, as the agents' own units are).
 - {server: zypp, tool: check_updates, read_only: true}
 - {server: zypp, tool: search_packages, read_only: true}
 - {server: zypp, tool: plan_install, read_only: true}
@@ -12,7 +14,7 @@
 - {server: snapper, tool: create_snapshot, category: patch-errata, args: {config: '^root$'}}
 - {server: systemd, tool: list_loaded_units, read_only: true}
 - {server: systemd, tool: check_restart_reload, read_only: true}
-- {server: systemd, tool: change_unit_state, category: config-lifecycle, args: {action: '^(restart|reload)$'}}
+- {server: systemd, tool: change_unit_state, category: config-lifecycle, args: {name: '^[A-Za-z0-9][A-Za-z0-9:_.-]*\.service$', action: '^(restart|reload)$'}}
 # The product documentation through the gateway (mcp-docs as the server
 # suse-docs): reading only. Without it, these are never asked.
 - {server: suse-docs, tool: find_sections, read_only: true}
