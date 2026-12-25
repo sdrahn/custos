@@ -1,7 +1,9 @@
 // Package openshell turns an agent's configuration into what NVIDIA
 // OpenShell needs to run it (CONTRACT.md §3a, §16a): the sandbox policy,
 // the provider profile for mcp-gateway's token, and the arguments of
-// `openshell sandbox create`.
+// `openshell sandbox create`. The policy and the profile are
+// pkg/openshell's, from the agent's Sandbox (FromConfig); this package
+// adds what reads agent.yaml and what runs the sandbox.
 //
 // The agent may reach two places: mcp-gateway's HTTPS listener (with the
 // token the supervisor adds) and its model endpoint. Everything else is
@@ -14,11 +16,11 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"strconv"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/sdrahn/custos/internal/config"
+	osh "github.com/sdrahn/custos/pkg/openshell"
 )
 
 // HostImage is the image name of a sandbox on the OpenShell systemd
@@ -28,10 +30,10 @@ const HostImage = "host"
 
 // Paths inside the sandbox image (packaging/openshell/Containerfile).
 const (
-	Launcher  = "/usr/libexec/custos/agent-launcher"
+	Launcher  = osh.Launcher
 	Workdir   = "/sandbox"
 	StateDir  = "/sandbox/state"
-	TokenEnv  = "AGENT_GATEWAY_TOKEN"
+	TokenEnv  = osh.TokenEnv
 	SecretEnv = "CUSTOS_RELAY_SECRET"
 	ConfigEnv = "CUSTOS_CONFIG"
 )
@@ -48,43 +50,17 @@ func Port(agent string) int {
 }
 
 // HostAlias is the name a sandbox reaches the host by.
-const HostAlias = "host.openshell.internal"
+const HostAlias = osh.HostAlias
 
 // Names of an agent's OpenShell objects.
 func SandboxName(agent string) string  { return config.OpenShellSandbox(agent) }
 func ProviderName(agent string) string { return "agent-" + agent + "-gateway" }
-func ProfileID(agent string) string    { return "custos-gateway-" + agent }
-
-type endpoint struct {
-	Host string `yaml:"host"`
-	Port int    `yaml:"port"`
-	Path string `yaml:"path,omitempty"`
-	// Protocol and Enforcement: none for an uninspected (L4) endpoint.
-	Protocol    string `yaml:"protocol,omitempty"`
-	Enforcement string `yaml:"enforcement,omitempty"`
-	Access      string `yaml:"access,omitempty"`
-	// MCP: OpenShell inspects the traffic as MCP; which tools are allowed
-	// is the gateway's decision, so every known MCP method may pass.
-	MCP        map[string]any `yaml:"mcp,omitempty"`
-	Credential *struct {
-		Provider string `yaml:"provider"`
-	} `yaml:"credential_binding,omitempty"`
-}
-
-type rule struct {
-	Name      string     `yaml:"name"`
-	Endpoints []endpoint `yaml:"endpoints"`
-	Binaries  []binary   `yaml:"binaries"`
-}
-
-type binary struct {
-	Path string `yaml:"path"`
-}
+func ProfileID(agent string) string    { return osh.ProfileID(agent) }
 
 // Policy is the agent's sandbox policy (OpenShell policy schema v1):
 // FromConfig, then Sandbox.Policy.
 func Policy(cfg *config.Config) ([]byte, error) {
-	if _, err := hostPort(cfg.Gateway.URL); err != nil {
+	if _, err := osh.EndpointOf(cfg.Gateway.URL); err != nil {
 		return nil, fmt.Errorf("gateway.url: %w", err)
 	}
 	s, err := FromConfig(cfg)
@@ -108,7 +84,7 @@ func Profile(cfg *config.Config) ([]byte, error) {
 // endpoint is the profile's; the client id and secret are the provider's
 // refresh material (agent-admin set-credential NAME gateway-client-secret).
 func Refresh(cfg *config.Config) map[string]any {
-	return sandboxOf(cfg).refresh()
+	return sandboxOf(cfg).RefreshMetadata()
 }
 
 // SandboxConfig is the agent's configuration as the sandbox gets it: the
@@ -167,45 +143,4 @@ func hostURL(raw string) string {
 		}
 	}
 	return u.String()
-}
-
-// MCPVersions are the MCP protocol revisions the agent may speak through
-// OpenShell. The profile lets every known MCP method through OpenShell's
-// MCP inspection (OpenShell requires rules or this for protocol mcp); the
-// tools are mcp-gateway's to decide. The protocol revisions are the
-// agent's (MCP go-sdk v1.4 negotiates 2025-06-18): OpenShell allows only
-// 2025-11-25 unless they are listed, and answers a request with another
-// Mcp-Protocol-Version 403 (notifications/initialized, the first).
-var MCPVersions = []string{"2025-06-18", "2025-11-25"}
-
-type hp struct {
-	host, path string
-	port       int
-}
-
-// hostPort reads a URL as OpenShell endpoint fields; a loopback host is
-// the sandbox host's (host.openshell.internal).
-func hostPort(raw string) (hp, error) {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return hp{}, fmt.Errorf("%q is not a URL", raw)
-	}
-	port := 443
-	if u.Scheme == "http" {
-		port = 80
-	}
-	if p := u.Port(); p != "" {
-		if port, err = strconv.Atoi(p); err != nil {
-			return hp{}, err
-		}
-	}
-	h := u.Hostname()
-	if h == "localhost" || (net.ParseIP(h) != nil && net.ParseIP(h).IsLoopback()) {
-		h = HostAlias
-	}
-	path := u.EscapedPath()
-	if path == "/" {
-		path = ""
-	}
-	return hp{host: h, port: port, path: path}, nil
 }

@@ -294,6 +294,8 @@ done
 %{_libexecdir}/custos/tests/testsrv
 %{_libexecdir}/custos/tests/testidp
 %{_libexecdir}/custos/tests/secondhost
+%{_libexecdir}/custos/tests/headerprobe
+%{_libexecdir}/custos/tests/workstation-policy
 
 %files selinux
 %dir %{_datadir}/selinux/packages/%{selinuxtype}

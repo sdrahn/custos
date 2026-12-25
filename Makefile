@@ -21,7 +21,7 @@ GATEWAY_POLICY ?= $(DATADIR)/mcp-gateway/policy
 LDFLAGS := -X github.com/sdrahn/custos/internal/launcher.Version=$(VERSION)
 BINS := agent-launcher agent-admin agent-delegate agent-openshell-relay custos-setup custos-knowledge
 # The functional tests' helpers (package custos-tests).
-TESTBINS := fakemodel testsrv testidp secondhost
+TESTBINS := fakemodel testsrv testidp secondhost headerprobe workstation-policy
 
 .PHONY: all build build-tests test check fmt-check vet policy-test cockpit-test selinux install install-selinux install-tests install-cockpit install-doc clean
 
@@ -46,7 +46,7 @@ vet:
 	$(GO) vet ./...
 
 fmt-check:
-	@test -z "$$(gofmt -l cmd internal test)" || { gofmt -l cmd internal test; exit 1; }
+	@test -z "$$(gofmt -l cmd internal pkg test)" || { gofmt -l cmd internal pkg test; exit 1; }
 
 # The autonomy modes, tested together with the gateway's own policy
 # (GATEWAY_POLICY: a checkout's policy/ directory, or the installed one).
@@ -122,6 +122,8 @@ install-tests: build-tests
 	install -Dm0755 bin/tests/testsrv $(DESTDIR)$(LIBEXECDIR)/custos/tests/testsrv
 	install -Dm0755 bin/tests/testidp $(DESTDIR)$(LIBEXECDIR)/custos/tests/testidp
 	install -Dm0755 bin/tests/secondhost $(DESTDIR)$(LIBEXECDIR)/custos/tests/secondhost
+	install -Dm0755 bin/tests/headerprobe $(DESTDIR)$(LIBEXECDIR)/custos/tests/headerprobe
+	install -Dm0755 bin/tests/workstation-policy $(DESTDIR)$(LIBEXECDIR)/custos/tests/workstation-policy
 
 # The Cockpit page (package custos-cockpit).
 install-cockpit:

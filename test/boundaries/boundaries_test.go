@@ -22,7 +22,7 @@ const module = "github.com/sdrahn/custos/"
 // layers: a package imports only packages of the layers before its own.
 var layers = [][]string{
 	// Leaves: nothing of this module.
-	{"internal/journal", "internal/peercred", "internal/playbook", "internal/gateway", "internal/gatewayctl", "internal/clienttools", "internal/openai", "internal/readiness", "internal/testutil"},
+	{"pkg/openshell", "internal/journal", "internal/peercred", "internal/playbook", "internal/gateway", "internal/gatewayctl", "internal/clienttools", "internal/openai", "internal/readiness", "internal/testutil"},
 	{"internal/config"},
 	{"internal/category", "internal/delegate", "internal/knowledge", "internal/openshell", "internal/host", "internal/governance", "internal/relay"},
 	{"internal/gatewayconf", "internal/agui", "internal/host/hosttest", "internal/knowledge/server"},
@@ -58,7 +58,7 @@ var owners = map[string][]string{
 	"github.com/glebarez/sqlite":       {"internal/launcher"},
 	"github.com/google/uuid":           {"internal/agui", "internal/openai"},
 	"golang.org/x/net":                 {"internal/gatewayconf"},
-	"gopkg.in/yaml.v3":                 {"internal/config", "internal/category", "internal/playbook", "internal/openshell", "internal/gatewayconf", "internal/admin"},
+	"gopkg.in/yaml.v3":                 {"internal/config", "internal/category", "internal/playbook", "internal/openshell", "pkg/openshell", "internal/gatewayconf", "internal/admin"},
 }
 
 // testOnly are helpers for tests: only test files import them (and each
@@ -75,13 +75,13 @@ func root() string {
 	return filepath.Join(filepath.Dir(file), "..", "..")
 }
 
-// imports are the imports of every package below internal/ and cmd/, by
-// package.
+// imports are the imports of every package below internal/, pkg/ and
+// cmd/, by package.
 func imports(t *testing.T) map[string][]imp {
 	t.Helper()
 	out := map[string][]imp{}
 	fset := token.NewFileSet()
-	for _, top := range []string{"internal", "cmd"} {
+	for _, top := range []string{"internal", "pkg", "cmd"} {
 		err := filepath.WalkDir(filepath.Join(root(), top), func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") {
 				return err
@@ -192,6 +192,22 @@ func TestHelpersInTestsOnly(t *testing.T) {
 			dep, ours := strings.CutPrefix(i.path, module)
 			if ours && in(testOnly, dep) && !i.test && !in(testOnly, pkg) {
 				t.Errorf("%s imports %s, a helper for tests", i.file, dep)
+			}
+		}
+	}
+}
+
+// A package below pkg/ is public: other modules import it, so it imports
+// nothing of this module's that is not public too. Custos's configuration
+// and everything else below internal/ stay out of it.
+func TestPublicImportsPublic(t *testing.T) {
+	for pkg, imps := range imports(t) {
+		if !strings.HasPrefix(pkg, "pkg/") {
+			continue
+		}
+		for _, i := range imps {
+			if dep, ours := strings.CutPrefix(i.path, module); ours && !strings.HasPrefix(dep, "pkg/") {
+				t.Errorf("%s imports %s: a public package imports only public ones (docs/architecture.md)", i.file, dep)
 			}
 		}
 	}
