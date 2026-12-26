@@ -11,6 +11,300 @@ added by the pull request that makes the change. `tools/changelog show`
 prints them as the next release's section; a release writes them here.
 The sections below are released and stay as they are.
 
+## v1.0.0-rc5 — 2026-12-26
+
+The fifth release candidate of Custos 1.0, with the fixes of a security
+review of the whole of 1.0 (`docs/security-review-1.0-full.md`). The
+review found nothing of high severity. Its three medium findings each
+need an attacker who is already inside, a compromised agent's process
+or a person with access to an agent's socket: Cockpit ran `systemctl`
+on units the agent named, Cockpit took an activity's agent from the
+agent, and the agent kept a run's state by its session's id alone. All
+medium and low findings are fixed here; what stays open is in the
+review's document.
+
+Upgrading from 1.0.0-rc4 needs no change to configuration or gateway
+data. To know:
+
+- An agent created from the template `service-doctor`, `patch-pilot` or
+  `chain-fixer` keeps its permission to start or restart any unit once
+  `config-lifecycle` is promoted. `agent-admin apply-template NAME
+  --permissions` gives it the template's permission, for plain services
+  only.
+- The emergency stop holds across a reboot, and a paused agent stays
+  paused when its process starts again: both until `agent-admin
+  release-all` or `resume`.
+- `agent-admin chat` starts every line of the agent's text with `| `,
+  which a script that reads its output will see.
+- Cockpit offers no Stop or Restart for an agent that runs under none
+  of Custos's own units (another host's agent).
+- For an OpenShell agent, `model.endpoint` and `gateway.url` with the
+  same host and port are refused.
+
+Upgrading from 1.0.0-rc3 is as for 1.0.0-rc4, from 1.0.0-rc2 as for
+1.0.0-rc3, from 1.0.0-rc1 as for 1.0.0-rc2, and from 0.9.x as for
+1.0.0-rc1, below.
+
+### Security
+
+- Two `agent-admin` commands that change the same agent's gateway data
+  at the same time both hold: each takes the agent's lock
+  (`/run/custos/lock`) and changes the data as it is then. Before,
+  `promote` wrote the copy it had read before computing readiness, so a
+  `pause`, a lower mode, fewer permissions or the evaluator's demotion
+  made in those seconds was taken back without a word. `promote` checks
+  the agent's mode and permissions again when it writes.
+- The emergency stop holds until `release-all`, after a reboot too: the
+  agents' units, the schedules' and the events' ask for the stop's flag
+  before every start (`ExecCondition=agent-admin stopped`) and do not
+  start while it is set or cannot be read. Before, enabled sockets and
+  timers started the agents again at boot, and only the gateway still
+  denied their calls.
+- `agent-admin stop-all` exits with 1 and names a sandbox OpenShell did
+  not stop, and stops the sandbox of an OpenShell agent whose
+  `agent.yaml` does not load. Before, it ignored a failed stop, skipped
+  such an agent, and exited with 0.
+- `agent-admin create` refuses the name `clients`, whose account
+  `agent-clients` is the group of the people who supervise agents, and
+  any name whose user or group `agent-NAME` exists and is not an
+  agent's. Before, an agent named `clients` ran in that group and could
+  use every agent's socket.
+- `agent-admin fence` sets the addresses a systemd agent may reach anew
+  at every start: the unit's own allowances (`localhost`, an
+  administrator's drop-ins) and the model endpoint's current addresses.
+  Before, the addresses of earlier starts stayed allowed until the next
+  boot, also when the lookup failed.
+- `agent-admin promote` does not promote when `custos-demote.timer`
+  cannot be enabled. Before, it promoted with a note, and nothing
+  demoted the category automatically.
+- `agent-admin pause` and `resume` write root's journal records
+  `pause.set` and `pause.cleared`, besides the agent's own
+  `agent.paused` and `agent.resumed`.
+- `agent-admin delete` of an OpenShell agent whose `agent.yaml` does
+  not load stops its relay and deletes its sandbox and its provider,
+  which holds the gateway credential; it waits for the sandbox to be
+  gone before the provider, and fails, naming it, for what OpenShell did
+  not delete. Before, such an agent was deleted as a systemd agent, and
+  a failed deletion in OpenShell went unsaid.
+- `agent-admin edit` refuses a name that has no agent, where it made a
+  directory with an `agent.yaml` that then passed for one.
+- `agent-admin chat` starts every line of the agent's text with `| `,
+  so no text can pass for one of the chat's own notes; the `\` in front
+  of a line that looked like one is gone. Before, a character that
+  shows as nothing in front of the `[` avoided that `\`. A script that
+  reads the answer takes the lines that start with `|`.
+- `agent-admin chat` no longer prints the link in a pending approval's
+  note, which came from the agent: it names the approval and the tool,
+  and where approvals are decided.
+- `agent-admin openshell-setup` prints values from the gateway user's
+  `gateway.toml` and file names from that user's home quoted, refuses a
+  file there that has a second hard link, and copies at most 256 files
+  of 8 MiB together into root's registration.
+- `agent-admin check-token` follows no redirect from the token
+  endpoint: the request carries the client's secret.
+- `gateway.oauth.token_url` may be plain `http` only for `localhost` or
+  a loopback address, no longer for `host.openshell.internal`, which
+  names the host only inside a sandbox.
+- An agent keeps what belongs to a run (how it was started and how to
+  cancel it, who gets its approval and report events, the tools its
+  AG-UI frontend defines) for the user's session. Before, it kept them
+  for the session's id alone, and two users may each have a session of
+  the same id: a supervisor who ran in a session of her own with the id
+  of another caller's could have that caller's activity recorded as a
+  chat of hers, make its `wait` fail and its cancel do nothing, read its
+  approval and report events in her own AG-UI stream, and have her
+  frontend's tool offered to the model in the other caller's run. A run
+  that was refused no longer leaves its registration in memory, and an
+  AG-UI stream has the events of its own run only.
+- The signs of a prompt injection a call is marked with
+  (`suspected_injection`, the journal's `AGENT_SUSPECTED_INJECTION`, the
+  proposal's warnings), and those of a diagnosis report handed over
+  with a task, are found where the model's `custos_notice` finds them:
+  without invisible characters, with a line break written as `\n` in
+  JSON text read as one, and a role marker (`system:`) on any line.
+  Before, a zero-width character in a word or a role marker on a line
+  after the first got the model its notice and the approver no warning.
+- A paused agent is paused when its process starts again (after its
+  idle exit, a crash or a restart of its service), until it is resumed:
+  the agent keeps the pause in its state directory
+  (`/var/lib/agents/<name>/paused.json`), and a kept pause that cannot
+  be read is a pause. Before, the agent's own pause was gone with the
+  process: the gateway still denied a paused agent's tool calls, but
+  the model was called again, and an agent the gateway has no data for
+  was not paused at all.
+- A model server's error message is kept as one line of at most 300
+  characters, without control characters, in the journal (`model.call`,
+  `invocation.end`), the activity's `reason` and AG-UI's `RUN_ERROR`.
+  Before, all of it was kept, whatever its length, also in
+  `activities.json`.
+- `POST /v1/activities` refuses a delegating agent's trace (`400`) whose
+  `root_agent` is no agent name or whose `root_activity` or
+  `parent_activity` is no activity id (letters, digits, `-`, `_`, `.`,
+  at most 128 bytes). Before, they were recorded and shown as sent.
+- A diagnosis report handed over with a task is given to the model in a
+  block that no text of the report can end. A call's proposal that is
+  too long for the gateway loses the model's own text (its impact, then
+  steps) before the host's warnings of a suspected prompt injection,
+  where it lost warnings first. And a playbook run gives a caller's
+  additional prompt as "The caller adds", where it said "The
+  administrator adds" whoever the caller was.
+- Cockpit: **Stop**, **Start** and **Restart** of an agent, and the
+  restart after storing a credential, run on the agent's own units
+  (`agent@<name>` or `agent-openshell@<name>`, as systemd has them).
+  Before, the page took the unit names from the agent's own
+  `/v1/status`, so a compromised agent could have an administrator stop
+  or start any unit. For an agent of another host implementation, run
+  by a unit of its own, the page shows the unit it names and offers no
+  **Stop** or **Restart**.
+- Cockpit: an activity is listed under the agent whose socket served
+  it. Before, an agent could serve activities under another agent's
+  name, so that feedback, a cancellation or the agent's account beside
+  an approval went to the wrong agent.
+- Cockpit: the *Audit* tab and *Decided today* show only journal
+  records that journald attributes to an agent's unit, to root, to the
+  knowledge server's account or to the gateway. Before, any local user
+  could write records that showed up there, and enough of them to push
+  the real ones out. Records of an agent that another host
+  implementation runs in a unit of its own are not shown there.
+- Cockpit: hidden and direction-changing characters are shown as
+  `\uXXXX` also in a review item's arguments and tool name and in what
+  the model read before a call, as they were in an approval's
+  arguments.
+- Cockpit: the cards of the *Approvals* and *Learnings* tabs stay in
+  place when the tab refreshes: a new one comes last, and the buttons
+  are held for half a second when a card came or went. Before, every
+  refresh drew all cards anew, so a click could land on another call
+  than the one aimed at, and a refresh took the focus from a reason
+  being typed.
+- Cockpit: the feedback form of a diagnosis report is made anew when
+  the agent serves another report for the activity, and a verdict is
+  not recorded when the report changed while the form was filled in.
+  Before, a verdict could land on a hypothesis other than the one read.
+- Cockpit: an activity's delegation chain is said to be the agents' own
+  record. Before, the page said each link was checked twice, which it
+  does not check itself.
+- Cockpit: rendering an agent's response is bounded: a response longer
+  than 256 KiB is shown as plain text, quotes and lists nest 20 deep,
+  and a code span, link, bold or emphasis is at most 1000 characters.
+  Before, a response could freeze the page or fail to render.
+- Cockpit says "never (no window)" for a promoted category whose
+  envelope has no window, where it said "always" or "at any time": the
+  gateway's policy lets such a category act only with an approval, and
+  `agent-admin promote` refuses the envelope.
+- The OpenTelemetry SDK that comes with the agent host is 1.47.0, which
+  fixes GO-2026-6974 (an attribute length limit could be bypassed).
+  It was the one reachable vulnerability the build accepted, until Go
+  1.26; none is accepted now.
+- `pkg/openshell`: `Workstation.Policy` refuses more ways to write a
+  rule that reaches the gateway's endpoint past the gateway's own rule,
+  which it accepted before: the gateway's host with the dot of a fully
+  qualified name (in the rule, in `GatewayURL` or in an alias); an
+  endpoint without a host whose `allowed_ips` cover the gateway's
+  address as an IPv4-mapped prefix (`::ffff:10.96.0.0/112`) or as an
+  IPv6 prefix that holds all of them (`::/0`); and an endpoint with a
+  host and `allowed_ips` that have exactly the gateway's address (the
+  address, or its /32 or /128), as a name of a tenant's own that points
+  at the gateway needs. A host with a wider prefix that covers the
+  address stays accepted, as the comment of `Rules` says.
+- `pkg/openshell`: a rule's host has one way to be written, and
+  `Workstation.Policy` refuses the others, which it accepted before
+  without comparing them with the gateway's names as OpenShell or the
+  resolver may read them: a host with `{`, `}`, `[`, `]`, `!`, `\`, `%`,
+  `/`, white space or a character that is not ASCII (an
+  internationalised name is given as its A-label, `xn--…`; the
+  wildcards are `*`, `**` and `?`); an IPv4 address as one number, with
+  hexadecimal parts, leading zeros or fewer than four parts
+  (`167772161`, `0x0a.0x60.1.2`, `10.96.1.002`); an IPv6 address in
+  brackets, with a zone or a wildcard. An `allowed_ips` entry that is
+  neither an address nor a prefix, a `0` in `Ports` (it was taken for
+  "not the gateway's port") and a port outside 1 to 65535 are errors
+  too. `GatewayAliases` are held to the same form.
+- `pkg/openshell`: a model endpoint (`Sandbox.Models`) on the gateway's
+  own host and port is refused, by `Sandbox.Policy` and
+  `Workstation.Policy` (there also by an alias or a wildcard, as for a
+  rule): it gave a `model` rule on the gateway's endpoint, without the
+  MCP inspection. A model host that is empty or only wildcards (`*`) is
+  refused as well. The gateway's host with another port stays a model
+  endpoint, as with both on the sandbox's host. For an agent of Custos
+  this means: `model.endpoint` and `gateway.url` with the same host and
+  port make `agent-admin` fail where it made a policy before.
+- `pkg/openshell`: `EndpointOf`, and with it `gateway.url` and
+  `model.endpoint` of an OpenShell agent, refuse a URL with port 0 or a
+  port above 65535, which they accepted before.
+- The templates `service-doctor`, `patch-pilot` and `chain-fixer`: their
+  `config-lifecycle` permission for `change_unit_state` names services
+  only (`name: '^[A-Za-z0-9][A-Za-z0-9:_.-]*\.service$'`): no target,
+  socket or timer, and no instance of a template such as the agents' own
+  units. Before, it named the action only, so that once a person had
+  promoted `config-lifecycle` the gateway's policy would have let the
+  agent start `rescue.target` or restart another agent's unit without an
+  approval.
+  An agent created from one of these templates before keeps its old
+  permission: `agent-admin compare NAME` shows the difference and
+  `agent-admin apply-template NAME --permissions` gives it the
+  template's.
+- The gateway's policy never lets an agent change the state of one of
+  Custos's or the gateway's own units (`change_unit_state` on a name
+  that begins with `mcp-`, `custos-`, `agent` or `openshell`) without an
+  approval. Before, an `autonomous` permission or one of a promoted
+  category that did not name its units covered `mcp-gateway.service`
+  too.
+- A promoted category whose envelope has no window is supervised at all
+  times. Before, the gateway's policy let it act without an approval at
+  any time; `agent-admin promote` has always refused such an envelope,
+  so only agent data edited by hand had one.
+- A subject `agent-…` that reaches the gateway over anything but its
+  socket or its HTTPS listener is denied everything. Before, the policy
+  treated it as no agent, and it had what the gateway's roles gave it.
+- The calls of a promoted category's permission that names a server
+  without a tool are offered to the gateway's approvers for review, as
+  the others are. Before, they got no review item.
+- The gateway's policy takes `paused` in an agent's data as a pause
+  whatever its value, unless it is `false`. `agent-admin pause` writes
+  `true`; a value written by hand, such as `"true"`, was no pause
+  before.
+- A verdict of `agent-admin review` is for one call, by the gateway's
+  decision id. An agent that sent the progress token of a reviewed call
+  again had its later calls count as reviewed, and the verdict went to
+  whichever call came last under the token. Where several calls ran
+  under one activity and call, `review … --decision ID` says which.
+- Actions only the agent recorded no longer push a call the gateway let
+  through out of the week's review sample, and an `ok` on one no longer
+  counts as a review in the readiness. `agent-admin review` marks them
+  (`agent_only`) and lists them besides the sample; their verdicts are
+  recorded with `AGENT_RECORDED_BY=agent`.
+- Readiness takes an approval decision only from mcp-gateway's audit
+  records (`"audit": true`), as it did for the gateway's other records.
+- Readiness, the demotion evaluator, the review queue, `agent-admin
+  feedback` and the knowledge server ask the journal for an agent's
+  records by journald's trusted fields, and one read ends after 2
+  minutes or 256 MiB. Before, they read everything written under the
+  agent's name and dropped the rest afterwards, so a local user who
+  filled the journal could keep `custos-demote` from demoting anything.
+  An agent whose records cannot be read is reported as not evaluated;
+  the others are evaluated as before.
+- A line of more than 1 MiB in a sandboxed agent's output no longer
+  stops its records: `agent-openshell-relay` passes the line over and
+  says so in its unit's journal. Before, the relay stopped reading for
+  good while the unit looked well.
+- A learning's text may not hold characters that do not show: besides
+  format characters, now also variation selectors (as after some
+  emoji), fillers, the combining grapheme joiner, the Braille blank,
+  line and paragraph separators, and private-use or unassigned code
+  points. They hid a quote copied from a report from the check for it.
+  A learning stored with one before cannot be approved again.
+- `agent-admin knowledge approve` approves the text that was shown:
+  `show` and `list` give each learning's `digest`, `approve --digest
+  HEX` refuses a learning that changed since, and `knowledge.decided`
+  records it (`AGENT_KNOWLEDGE_SHA256`). An approval checks the entry
+  as `propose` does.
+- `agent-admin knowledge` and the knowledge server read an entry only
+  from a regular file of at most 256 KiB and follow no link. Before, a
+  link or a FIFO in `/var/lib/custos/knowledge` (the server's account's
+  directory) made root's `agent-admin knowledge` read another file or
+  wait without end, and one bad file failed the whole list; now it is
+  named on standard error and left out.
+
 ## v1.0.0-rc4 — 2026-12-25
 
 The fourth release candidate of Custos 1.0. The code that makes
