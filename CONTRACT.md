@@ -49,8 +49,8 @@ agent and enriches the record.
 
 | Thing | Value |
 |---|---|
-| agent name | `^[a-z][a-z0-9-]{0,30}[a-z0-9]$`, unique on the host; in an OpenShell sandbox at most 19 characters, OpenShell's limit for a sandbox's name; one of 14 to 19 characters does not begin with `agent-` (§16a) |
-| agent user | `agent-<name>`: a static system user without a password, member of `mcp-users`. It joins `agent-clients` only while the gateway's server `agents` runs its bridge as the delegating agent's user (a definition from before 0.9.17, §9); `agent-admin delegation-setup` takes the agents' users out again. The prefix `agent-` is reserved for agents |
+| agent name | `^[a-z][a-z0-9-]{0,30}[a-z0-9]$`, unique on the host; in an OpenShell sandbox at most 19 characters, OpenShell's limit for a sandbox's name; one of 14 to 19 characters does not begin with `agent-` (§16a). `clients` is reserved: its account would be `agent-clients`, the group of the people who supervise agents (§3) |
+| agent user | `agent-<name>`: a static system user without a password, member of `mcp-users`. It joins `agent-clients` only while the gateway's server `agents` runs its bridge as the delegating agent's user (a definition from before 0.9.17, §9); `agent-admin delegation-setup` takes the agents' users out again. The prefix `agent-` is reserved for agents: `agent-admin create` refuses a name whose user or group `agent-<name>` exists and is not an agent's (none it made: no `/etc/sysusers.d/agent-<name>.conf`) |
 | gateway principal | `sub: agent-<name>`. With the `systemd` backend: `transport: unix`, identified by `SO_PEERCRED`. With the `openshell` backend: `transport: http`, identified by an OAuth bearer token whose subject is `agent-<name>`, from an issuer trusted for agents (§6); the token carries no local-user claim, so the subject stays the principal (§16a). Never by what the agent says |
 | journal identifier | `SYSLOG_IDENTIFIER=agent-<name>`, `AGENT_NAME=<name>` |
 | activity id | unique on the host; in the journal as `AGENT_INVOCATION` |
@@ -126,7 +126,12 @@ Rules for every backend:
   `IPAddressAllow=localhost`), and each start `agent-admin fence NAME`
   (as root, `ExecStartPre=+-`) adds the model endpoint's addresses as
   the host resolves them and the nameservers (`systemctl set-property
-  --runtime`); a failed fence leaves the denial. `openshell`: the
+  --runtime`). It sets the whole list each start: an empty
+  `IPAddressAllow=`, which resets it, then what the unit's files allow
+  (`localhost`, and an administrator's drop-ins), then this start's
+  addresses, so what an earlier start allowed does not stay. A failed
+  fence leaves the denial: the list is reset to the unit's own then
+  too, and when the model is on this host. `openshell`: the
   sandbox's network policy (§16a).
 - **Approvals stay the gateway's.** A backend's own review of policy
   changes (OpenShell's policy prover) is not an approval of an action.
@@ -285,7 +290,7 @@ by `SO_PEERCRED`.
 | `GET /v1/activities` | supervisors, root | `{"activities": [activity…]}`, running first, then ended, newest first. Ended activities, with their reports, outlive the host process (an idle exit, a restart): the reference host keeps up to 200 of the last 30 days in its state directory (§13) |
 | `GET /v1/playbooks` | supervisors, root | the host's playbooks (§14c) as this agent may run them now: `{"playbooks": {"<name>": {"title", "description"?, "runnable", "missing"?, "error"?}}}`; `runnable` when the gateway offers it the tool of every step that is not `optional`, else `missing` names the tools it lacks; `error` for a file that does not parse. `502` when the gateway's tools cannot be listed |
 | `GET /v1/activities/{id}` | supervisors, root; an agent only for activities it delegated, activities that handed work over to it (`calls[].delegated_to`, §4) and its own (through the bridge, to hand its report over, §9) | one activity |
-| `POST /v1/activities` | root (schedules, events, api); supervisors (`api`); agents (`delegation`, §9) | `{"prompt", "session"?, "user"? (root only), "origin"? (root only), "trace"? (agents only), "report"? (the delegation bridge only, §9), "wait"?, "playbook"? (§14c; draft, O16), "unit"? (with `playbook`: the systemd unit it is about, §14c)}`: `202 {"id","session"}`, or with `wait` the ended activity; `400` for a `unit` that is no unit name or comes without `playbook`; `409` while paused |
+| `POST /v1/activities` | root (schedules, events, api); supervisors (`api`); agents (`delegation`, §9) | `{"prompt", "session"?, "user"? (root only), "origin"? (root only), "trace"? (agents only), "report"? (the delegation bridge only, §9), "wait"?, "playbook"? (§14c; draft, O16), "unit"? (with `playbook`: the systemd unit it is about, §14c)}`: `202 {"id","session"}`, or with `wait` the ended activity; `400` for a `unit` that is no unit name or comes without `playbook`, and for a trace of the caller's whose `root_agent` is no agent name or whose activities are no ids (§9); `409` while paused |
 | `POST /v1/activities/{id}/cancel` | root; the activity's user or originator | ends a running activity: `204`, `409` if not running |
 | `POST /v1/pause`, `POST /v1/resume` | root | holds every activity before its next model or tool call and refuses new ones (§8) / lets them go on |
 
@@ -336,9 +341,15 @@ the host never writes itself:
   listed in `/etc/mcp-gateway/policy/agents/_http.yaml`
   (`_http: {issuers: [...]}`, none by default; `agent-admin issuers`
   writes it, §17); that issuer gives such
-  subjects to agents only. An `agent-*` subject from any other issuer is
-  denied everything. Modes, pause and the emergency stop are the same on
-  both.
+  subjects to agents only. An `agent-*` subject from any other issuer, or
+  on any other transport, is denied everything. Modes, pause and the
+  emergency stop are the same on both.
+- **Custos's and the gateway's own units always ask.** A call of the server `systemd`'s
+  `change_unit_state` on a unit of Custos or the gateway (its `name`
+  begins with `mcp-`, `custos-`, `agent` or `openshell`, or is no
+  string) never runs without an approval: not with `autonomous: true`,
+  and not in a promoted category (§6a). A permission still has to name
+  the call.
 - The rules are a Rego module added to the gateway's shipped policy
   (`mcp.authz`: `perms` and `denied`), installed as
   `/usr/share/mcp-gateway/policy/custos/agents.rego`. The gateway
@@ -346,7 +357,8 @@ the host never writes itself:
   their tool lists changed.
 - Each denial the module causes has a reason (`deny_reasons`): the
   agent is paused, the emergency stop, no agent data, an unknown mode, a
-  role bound to the agent's user, an issuer not trusted for agents. A
+  role bound to the agent's user, an issuer not trusted for agents, a
+  transport that is not an agent's. A
   call that a permission of the agent data names but that is no
   permission now is explained (`unmatched_reasons`): its task category is
   not enabled on this host (§6b), a diagnostics permission that is not
@@ -451,7 +463,7 @@ envelope:
 
 | Part | Enforced by | Outside it |
 |---|---|---|
-| `windows` | the gateway's policy (`time.now_ns()` in the agents module); at least one is required. Each has `days` (`mon` … `sun`; every day if absent), `from` and `to` (`HH:MM`, `from` before `to`: a window across midnight is two windows) and `tz` (an IANA zone; `UTC` if absent) | the call needs an approval, as supervised |
+| `windows` | the gateway's policy (`time.now_ns()` in the agents module); at least one is required, and a category whose envelope has none is supervised at all times. Each has `days` (`mon` … `sun`; every day if absent), `from` and `to` (`HH:MM`, `from` before `to`: a window across midnight is two windows) and `tz` (an IANA zone; `UTC` if absent) | the call needs an approval, as supervised |
 | `rate` | the gateway: its `approval_over_rate` obligation (`"20/h"`; its requirement R6, mcp-gateway 1.15) on each of the category's permissions while they act without an approval, a sliding-window counter per agent and tool that it keeps in memory. `calls` is 1 or more; `per` is `1s`, `1m` or `1h` (the gateway counts per second, minute or hour); calls that need an approval anyway are not counted, nor is a call approved over the rate. A rate the policy cannot read makes the category supervised | the call needs an approval, for that call only (scope `once`), which names the rate reached (`over_rate`); reaching it three times within a day demotes the category (below) |
 | `rollback` | the demotion evaluator (below), outside the agent. `tool_error`: a call of the category made without an approval since the promotion failed: the gateway's `mcp-result` for it is `tool_error`, `error` or `timeout` (its requirement R2; a call allowed by a grant is approved), or its `tool.result` is an error; `limit_exceeded`: an activity with such a call reached a limit; `health_check_failed`: `health_check` exited non-zero. `on` names at least one; `health_check` is given exactly when `health_check_failed` is | the category is demoted |
 
@@ -529,10 +541,19 @@ that ran without an approval: those the gateway let through without an
 approval or a grant (its `mcp-result`, with the decision id; the
 activity and call from the agent's progress token, for correlation),
 and any more the agent recorded (`tool.result` without an approval id,
-and no `approval.pending` for the call). The agent can add actions to
-review, never hide one. Of a week's actions all are
+and no `approval.pending` for the call), marked as the agent's alone
+(`agent_only`). The agent can add actions to review, never hide one: a
+call the gateway recorded **is** its decision id, which the agent does
+not choose, and a verdict is for that call. An agent that sends the
+progress token of a reviewed call again gets a new action to review; a
+verdict recorded without a decision id (before the gateway's ids were
+recorded) is for the last call under its activity and call that had run
+when it was given. Of a week's actions the gateway recorded, all are
 offered while there are at most 20, otherwise the newest unreviewed ones
-up to 20 reviews in the week. A verdict is `ok`, or `incident`: the
+up to 20 reviews in the week. The actions only the agent recorded come
+on top, the newest 20 unreviewed: they take no place in the sample, and
+an `ok` on one is no review of the week nor in the measures below
+(an `incident` found in one counts). A verdict is `ok`, or `incident`: the
 action should not have run, which needs a reason. It is recorded as
 `category.review` (§10); a later verdict on the same action replaces
 an earlier one. Only verdicts root recorded count (§10, trusted
@@ -600,7 +621,8 @@ holds for a bounded category:
   a verdict on the gateway is the evaluator's to act on).
 
 `agent-admin promote` enables `custos-demote.timer` (the package leaves
-it as the presets say). An automatic demotion takes effect as soon as
+it as the presets say) before it promotes, and does not promote when
+that fails: no category is bounded with nothing to demote it. An automatic demotion takes effect as soon as
 the gateway loads the data (§6), and it is recorded with `AGENT_BY`
 `custos-demote` and the trigger as its reason. Pause and
 the emergency stop (§8) still override everything.
@@ -905,11 +927,16 @@ user, who is not necessarily allowed to approve.
 | **Pause** | one agent | the agent data's `paused: true` (the gateway denies every call) **and** `POST /v1/pause` (the host holds activities and refuses new ones) | gateway; host for the graceful part |
 | **Stop** | one agent | by its `lifecycle` (§3a): `systemctl stop agent@<name>.socket agent@<name>.service`, or `openshell sandbox stop <sandbox>` and `systemctl stop agent-openshell@<name>.service` | systemd; OpenShell |
 | **Disable a schedule** | one schedule | `systemctl disable --now agent-schedule@<name>_<schedule>.timer` | systemd |
-| **Emergency stop** | every agent | `/etc/mcp-gateway/policy/agents/_control.yaml` with `_control: {stopped: true}` (the gateway denies every agent everything, on every backend), then stop every agent by its lifecycle and every schedule timer | gateway, systemd, OpenShell |
+| **Emergency stop** | every agent | `/etc/mcp-gateway/policy/agents/_control.yaml` with `_control: {stopped: true}` (the gateway denies every agent everything, on every backend), then stop every agent by its lifecycle and every schedule timer; while the flag is set, no agent's unit starts (`ExecCondition=`, §15), after a reboot either | gateway, systemd, OpenShell |
 
 `agent-admin` implements pause, resume, `stop-all` and `release-all`
 (Part II). An agent the gateway has no data for (another host's, which
-the gateway denies everything anyway) is paused by its host alone. The emergency stop works even if an agent's host ignores
+the gateway denies everything anyway) is paused by its host alone. A
+host's pause holds until a resume, also when the agent's process ends
+and starts again in between (an idle exit, §5, a crash, a restart of its
+service): the host starts paused. The launcher keeps the pause in the
+agent's state directory (`paused.json`, §13); a kept pause that cannot
+be read is a pause, and the journal's `agent.paused` says why. The emergency stop works even if an agent's host ignores
 everything: the gateway denies the calls, and systemd stops the
 processes. Neither waits for the other: `stop-all` writes the flag,
 stops every unit (agents, schedules, events) and sandbox, and only then
@@ -917,7 +944,20 @@ waits for the gateway's OPA to load the flag; `pause` tells the agent's
 host before it writes the gateway's data. A slow or failing OPA delays
 neither, and the command says what is in force. Every intervention is journaled (`agent.paused`,
 `agent.resumed`, `activity.cancel`, the gateway's policy change
-records, systemd's unit records).
+records, systemd's unit records), and `agent-admin` writes root's
+records of them, which do not rest on the agent's word: `pause.set`,
+`pause.cleared`, `agents.stopped`, `agents.released` (§10).
+
+The emergency stop holds until `release-all`, whatever is enabled: the
+units that run an agent or start an activity (`agent@.service`,
+`agent-openshell@.service`, `agent-schedule@.service`,
+`agent-event@.service`) ask for the flag before every start
+(`ExecCondition=agent-admin stopped`), so a socket or a timer that
+starts again at boot brings no agent back. A flag that cannot be read
+or does not say counts as set. `stop-all` fails, naming them, when a
+sandbox could not be stopped (OpenShell refused and does not report it
+stopped), and finds an OpenShell agent by its `openshell.env` where its
+`agent.yaml` does not load.
 
 ## 9. Delegation
 
@@ -959,6 +999,14 @@ delegation itself needs an approval unless it is marked `read_only`.
    delegation, by: agent-<parent>}`. It believes
    the trace only when `parent_agent` is that caller, and otherwise
    records the activity without a parent.
+   The rest of a trace it believes (`root_agent`, `root_activity`,
+   `parent_activity`) is the delegating agent's statement: the callee
+   cannot check it, records it as stated, and takes it only in the
+   form of what it names: an agent's name (§2) and activity ids
+   (letters, digits, `-`, `_` and `.`, at most 128 bytes). A trace of
+   another form is refused with `400`. That each link of a chain is
+   what the next one states shows in the gateway's audit, which has
+   every delegation call with its caller.
 4. The callee works as **its own principal**, under its own mode,
    permissions and approvals. Delegation never lends one agent's rights
    to another.
@@ -1033,7 +1081,18 @@ and its audit log records every call.
 **No tool approves.** A person approves, rejects or expires a learning
 with `agent-admin knowledge` (§17; in Cockpit, #388), recorded as that
 person (`knowledge.decided`, `knowledge.expired`, §10), as feedback on a
-report is (§4a).
+report is (§4a). A decision is on what the learning says: its **digest**
+is the SHA-256, in hex, of its `text`, `applies_to` and `sources` as the
+JSON object `{"text":…,"applies_to":…,"sources":…}` (as the store writes
+them). `agent-admin knowledge` shows it with each learning (`digest`),
+`approve --digest HEX` approves only a learning that still has it, and
+the record of the decision names it (`AGENT_KNOWLEDGE_SHA256`). An
+approval also checks the entry as `propose` does (the fields below), so
+that nothing is approved that `propose` would not have stored.
+
+The store's files are the server's account's, and `agent-admin` reads
+them as root: both read an entry only from a regular file of at most
+256 KiB, following no link, and leave out, by name, what is none.
 
 An entry:
 
@@ -1048,7 +1107,7 @@ An entry:
 
 | Field | Values |
 |---|---|
-| `text` | what was learnt, at most 2 KiB, without control characters (but the newline) or format characters (Unicode `Cf`: bidirectional controls, zero-width characters), and no copied quotes: it may not hold a quote (20 characters or more, white space, case and format characters aside) of its sources' reports' evidence |
+| `text` | what was learnt, at most 2 KiB, without control characters (but the newline) and without characters that do not show: format characters (Unicode `Cf`: bidirectional controls, zero-width characters), the other default-ignorable code points (`Default_Ignorable_Code_Point`: variation selectors, fillers, the combining grapheme joiner, tag characters), the Braille blank, line and paragraph separators (`Zl`, `Zp`), and private-use, surrogate and unassigned code points. No copied quotes: it may not hold a quote (20 characters or more, white space, case and the characters that do not show aside) of its sources' reports' evidence |
 | `applies_to` | `units` (systemd unit names) and `playbooks` (§14c); at least one, at most 16 in all |
 | `sources` | the activities it rests on (1 to 10), each with the ids of its report's evidence it rests on, and the feedback the server found on it |
 | `state` | `proposed`, `approved`, `rejected`, `expired`. An approval holds for 90 days (`expires`): after that the learning is `expired`, unless a person approved it again |
@@ -1168,7 +1227,13 @@ the knowledge server's `outcomes` and `propose`, §9a) takes it only when journa
 gives it the agent's unit, `_SYSTEMD_UNIT=agent@<name>.service`, or, for
 an OpenShell agent, its relay's, `_SYSTEMD_UNIT=agent-openshell@<name>.service`
 with `_UID=0`, as well as `SYSLOG_IDENTIFIER=agent-<name>` and
-`AGENT_NAME=<name>`: those two any local process may write.
+`AGENT_NAME=<name>`: those two any local process may write. Such a
+reader also asks the journal by the trusted fields (the unit, or
+`_UID=0`; the knowledge server's `outcomes` by the agents' units' slice,
+`_SYSTEMD_SLICE=system-agent.slice`), so that records a local user wrote
+under an agent's name are not read at all, and one read of the journal
+ends after 2 minutes or 256 MiB with an error: a journal someone filled
+stops no evaluation of the other agents (§17 `evaluate`).
 
 
 | Field | Value |
@@ -1179,7 +1244,8 @@ with `_UID=0`, as well as `SYSLOG_IDENTIFIER=agent-<name>` and
 | `AGENT_BY` | the person, or `custos-demote` for an automatic demotion |
 | `AGENT_VERDICT` | `category.review`: `ok` or `incident` |
 | `AGENT_INVOCATION`, `AGENT_CALL_ID`, `AGENT_TOOL` | `category.review`: the reviewed action |
-| `AGENT_DECISION_ID` | `category.review`: the gateway's decision id of the reviewed call, when the gateway recorded it; a call reviewed by root and on the gateway counts once, with the later verdict |
+| `AGENT_DECISION_ID` | `category.review`: the gateway's decision id of the reviewed call, when the gateway recorded it: the verdict is for that call (§6a); a call reviewed by root and on the gateway counts once, with the later verdict |
+| `AGENT_RECORDED_BY` | `category.review`: `agent`, when only the agent recorded the reviewed action (§6a); absent otherwise |
 | `AGENT_PERMISSIONS_FROM`, `AGENT_PERMISSIONS_TO` | `permissions.changed`: the agent's permissions (§6) before and after, as JSON |
 | `AGENT_REASON` | the reason given, or the trigger (`override rate 7.1 % above 5.0 % since …`, `rollback tool_error: …`, `rollback health_check_failed: …`) |
 | `AGENT_ENVELOPE_SHA256` | SHA-256 of the envelope's JSON with sorted keys |
@@ -1193,6 +1259,8 @@ with `_UID=0`, as well as `SYSLOG_IDENTIFIER=agent-<name>` and
 | `permissions.changed` | `6f3c0e1a9b2d4c58a7e1f2d3c4b5a663` (any change of an agent's permissions: `agent-admin permissions`, `create --template`) |
 | `agents.stopped` | `6f3c0e1a9b2d4c58a7e1f2d3c4b5a664` (`stop-all`; `AGENT_NAME` empty) |
 | `agents.released` | `6f3c0e1a9b2d4c58a7e1f2d3c4b5a665` (`release-all`; `AGENT_NAME` empty) |
+| `pause.set` | `6f3c0e1a9b2d4c58a7e1f2d3c4b5a666` (`agent-admin pause`, once the gateway's data is written; `AGENT_BY`) |
+| `pause.cleared` | `6f3c0e1a9b2d4c58a7e1f2d3c4b5a667` (`agent-admin resume`; `AGENT_BY`) |
 
 Readiness reads `permissions.changed` and `agents.stopped` only as
 root's (`_UID=0`, not the relay's, as every trusted record): an agent that wrote a
@@ -1244,6 +1312,7 @@ proposing agent as `AGENT_NAME`; `agent-admin knowledge` writes
 | `AGENT_KNOWLEDGE` | the learning's id |
 | `AGENT_SOURCES` | `knowledge.proposed`: its sources, as `<agent>/<activity> …` |
 | `AGENT_DECISION` | `knowledge.decided`: `approved` or `rejected` |
+| `AGENT_KNOWLEDGE_SHA256` | `knowledge.decided`: the digest of what the learning said when it was decided on (§9a) |
 | `AGENT_BY`, `AGENT_REASON` | `knowledge.decided`, `knowledge.expired`: the person, and why, if given |
 
 | `AGENT_EVENT` | `MESSAGE_ID` |
@@ -1362,14 +1431,16 @@ aggregation, policy distribution and approvals across hosts) is parked
 | `/etc/systemd/system/agent-schedule@<name>_<schedule>.timer.d/schedule.conf` | root | a schedule's `OnCalendar=` |
 | `/etc/systemd/system/<unit>.d/50-custos-event-<name>_<event>.conf` | root 0644 | an event's `OnFailure=agent-event@<name>_<event>_<unit>.service` on a unit it watches (§14, §15) |
 | `/run/custos/events/<name>_<event>_<unit>` | root 0600 | when the event last started an activity for the unit (gone at boot) |
+| `/run/custos/lock/agent-<name>.lock` | root 0600, the directory 0700 | `agent-admin`'s lock (`flock`) for a change of the agent's gateway data: held from reading the data to writing it, so that two changes at once (a pause while a promotion is written) both hold. A lock not free within 30 s is an error, and nothing is written |
 | `/var/lib/agents/<name>/sessions.db` | agent-`<name>` 0600 | ADK sessions (SQLite) |
 | `/var/lib/agents/<name>/activities.json` | agent-`<name>` 0600 | the ended activities (§5), at most 200 of the last 30 days |
+| `/var/lib/agents/<name>/paused.json` | agent-`<name>` 0600 | `{"by", "since"}` while the host is paused (§8); gone after a resume |
 
 ## 14. Agent configuration (`agent.yaml`)
 
 ```yaml
 version: 1
-name: patch-pilot                     # = directory = unit instance
+name: patch-pilot                     # = directory = unit instance; not "clients" (§2)
 description: Keeps the host patched.
 model:
   provider: openai                    # openai (any OpenAI-compatible server) | gemini | vertex
@@ -1725,7 +1796,12 @@ runs `agent-launcher serve` with:
   and the rest of the template;
 - `InaccessiblePaths=-/run/mcp-gateway/control.sock` and
   `TemporaryFileSystem=/run/agents:ro` (no control socket, no other
-  agents).
+  agents);
+- `ExecCondition=+/usr/sbin/agent-admin stopped`, as
+  `agent-openshell@.service`, `agent-schedule@.service` and
+  `agent-event@.service` have it: while the emergency stop is set (§8),
+  or its flag cannot be read, the command exits with 1 and systemd
+  skips the start without failing the unit.
 
 The launcher exits after 10 minutes without requests or running
 activities, and the socket starts it again. `agent-schedule@<name>_<schedule>.timer`
@@ -1803,7 +1879,14 @@ for the systemd driver, they say so.
 | token | With `gateway.oauth` (the agent is an OAuth client of the issuer): `agent-admin set-credential <name> gateway-client-secret < secret` creates the provider with runtime credentials, gives OpenShell's gateway the client (`openshell provider refresh configure … --strategy oauth2-client-credentials`, the secret through the environment, never a command line), mints the first token (`provider refresh rotate`; a refused client fails here) and creates the sandbox. OpenShell's gateway then renews the token before it expires (the profile's `refresh`: token URL, scopes, `refresh_before`); it looks for tokens due once a minute (OpenShell 0.1.8), so `refresh_before_seconds` below 90 can let a token expire first, and a sandbox started then has no token: `agent-admin check`, `create` and `edit` note such a value, and an unset one (OpenShell's 300). Each renewal closes the sandbox's open connections, so `refresh_before_seconds` must be at least a minute shorter than the token's lifetime, or the token is renewed at every sweep: drafts for OpenShell set 120, and `check-token` notes a lifetime that does not suit the window. `set-credential` on an agent that has a sandbox stops the relay and deletes the sandbox first (OpenShell keeps a provider a sandbox uses), then makes the provider and the sandbox again; the sandbox's placeholder resolves to the current token per request, so renewals need no restart of the agent. The issuer's client configuration gives the tokens the subject `agent-<name>` and the gateway's audience (the grant sends no audience). `agent-admin idp-client` says what that client must be (for Keycloak, a script that creates it) and `check-token` checks a real token's claims before `set-credential` (§17). Without `gateway.oauth`: `set-credential <name> gateway-token < token` with a static token, which OpenShell does not renew. Either way the token is an OAuth access token for the gateway's audience, subject `agent-<name>`, from an issuer in `_http.yaml` (§6). It carries no claim of the gateway's `local_user_claim`: the gateway maps a token to a local user only for accounts of persons (UID_MIN..UID_MAX) and refuses system accounts, which agents' users are, so the subject stays the principal |
 
 `stop-all` stops the relay units and every OpenShell agent's sandbox by
-name; the gateway's `agents_control` flag denies them like any agent.
+name, and fails for one it could not stop (§8); the gateway's
+`agents_control` flag denies them like any agent.
+
+`gateway.oauth.token_url` is an `https` URL; plain `http` only for
+`localhost` or a loopback address. The client's secret is sent there
+from the host, where `host.openshell.internal` is no name of the host
+(it is one only inside a sandbox). `agent-admin check-token` follows no
+redirect from it.
 
 `edit` (§17) applies the new `agent.yaml` to the sandbox, since the
 sandbox holds what it was created with: the configuration
@@ -1835,7 +1918,7 @@ standard error:
 | Command | Does |
 |---|---|
 | `create NAME --from FILE` | `FILE` `-` (here and for `edit` and `check`) is stdin, so a control plane needs no file of its own. Validates; writes the sysusers.d file and runs `systemd-sysusers`; installs `agent.yaml`; writes the gateway agent data (supervised, no permissions); writes the schedules' timer drop-ins; enables the socket and timers |
-| `edit NAME --from FILE` | validates, replaces `agent.yaml`, syncs schedules (a new schedule's timer is enabled and started, a removed one's disabled; one that stays keeps its state, and restarts for its calendar if it runs); systemd agents: `try-restart agent@<name>.service`; OpenShell agents: the policy, the profile and the sandbox as in §16a (at least `try-restart agent-openshell@<name>.service`). `sandbox.kind` (and `sandbox.openshell_gateway`, `sandbox.openshell_driver`) stay as created |
+| `edit NAME --from FILE` | validates, replaces `agent.yaml`, syncs schedules (a new schedule's timer is enabled and started, a removed one's disabled; one that stays keeps its state, and restarts for its calendar if it runs); systemd agents: `try-restart agent@<name>.service`; OpenShell agents: the policy, the profile and the sandbox as in §16a (at least `try-restart agent-openshell@<name>.service`). `sandbox.kind` (and `sandbox.openshell_gateway`, `sandbox.openshell_driver`) stay as created. Refuses a name that has no agent (no `agent.yaml`) |
 | `create NAME --template TEMPLATE [--from FILE \| BACKEND]` | `create` from a template (§14a): its configuration as `draft` gives it (named `NAME`, with the model defaults, for BACKEND), or `FILE`'s; then the template's permissions and mode in the gateway agent data. The template's `backends` must allow where the agent runs (BACKEND, or `FILE`'s `sandbox.kind`); BACKEND is not given with `--from`. With `--sandbox openshell` it prints what is next: `idp-client`, `check-token` and `set-credential`, which makes the sandbox (§16a) |
 | `chain create NAME [--no-planner] [--supervised-snapshots] [--on-failure UNIT[,UNIT…]]` | a chain of agents from the chain templates (§14a): `NAME-fix`, `NAME-plan` and `NAME-triage`, each created as `create --template` does with the next agent's name filled in and its place recorded, then the planner's `snapshots` promoted as `promote --despite-readiness` does, unless `--supervised-snapshots`. `--no-planner` leaves the planner out. `--on-failure` gives triage the event `unit-failure` on the units. Refused when delegation is off (no `/etc/mcp-gateway/servers.d/agents.yaml`), when one of the agents exists, for a unit an event may not name, or for a category not enabled; on an error, the agents it created are deleted again |
 | `chain events NAME UNIT…\|off` | the units whose failure starts the chain (§14a): triage's event `unit-failure` names them, added if it is missing, its prompt and interval kept; `off` removes it. Its drop-ins follow as at `edit` (§15) |
@@ -1847,7 +1930,7 @@ standard error:
 | `defaults [--from FILE \| --clear]` | the model defaults (§14b), as JSON: `{"model"?: {"provider", "name", "endpoint"?, "credential"?, "temperature"?, "timeout_seconds"?, "max_output_tokens"?, "reasoning_effort"?}}`, needing no root; `--from` checks and replaces them (`FILE` `-` is stdin), `--clear` removes them |
 | `templates` | the templates (§14a), as JSON: `{"transactional", "templates": {"<template>": {"title", "description", "system", "mode", "needs"?, "backends", "needs_openshell"?, "chain"?, "dir", "servers", "categories"?, "envelopes"?, "error"?}}}`, where `chain` is a chain template's role (§14a) and `error` says why one cannot be used (a category not in the catalog, say). Needs no root |
 | `check NAME\|FILE` | validates only; needs no root for a FILE |
-| `mode NAME MODE`, `permissions NAME < list.yaml` | the gateway agent data (§6). Like `pause`, `resume`, `stop-all` and `release-all`, it returns once the gateway's OPA has loaded the change (`stop-all` and `pause` act on the host first, §8) (it reads it back on `/run/mcp-gateway/opa.sock`, for up to 20 s), so the change is in force when the command returns |
+| `mode NAME MODE`, `permissions NAME < list.yaml` | the gateway agent data (§6). Like `pause`, `resume`, `stop-all` and `release-all`, it returns once the gateway's OPA has loaded the change (`stop-all` and `pause` act on the host first, §8) (it reads it back on `/run/mcp-gateway/opa.sock`, for up to 20 s), so the change is in force when the command returns. Every change of an agent's data is made under the agent's lock (§13): it changes the data as it is then, not as it was read before another change |
 | `owners NAME [RULE…]` | sets who may approve the agent's calls besides the servers' approvers (§7), in its agent data; none clears them. Refuses `self` and an agent's own user or group; returns once the gateway's OPA has loaded it |
 | `set-credential NAME CRED < secret` | `systemd-creds encrypt`; for OpenShell agents `gateway-client-secret` or `gateway-token` (§16a) |
 | `delegation-setup [--check]` | brings delegation (§9) to the bridge's account `custos-delegate`: replaces `/etc/mcp-gateway/servers.d/agents.yaml` when it is an unchanged earlier shipped copy (by its digest), reloading the gateway, and keeps one the administrator changed (`kept`, saying what to change). Once the bridge runs as `custos-delegate`, or no `agents.yaml` is there, it takes every agent's user out of `agent-clients` (`gpasswd -d`) and its `m … agent-clients` line out of `/etc/sysusers.d/agent-<name>.conf`. Prints each step as `ok`, `set`, `kept` or, with `--check`, `todo`, changing nothing then. Safe to run again |
@@ -1856,7 +1939,7 @@ standard error:
 | `check-token NAME < secret` | gets a token with the agent's `gateway.oauth` and the secret from standard input (the client credentials grant, as OpenShell does) and checks, one line each (`ok`/`FAIL`): `iss` is `http.issuer` and listed in `_http.yaml`, `sub` is `agent-<name>`, `aud` has `http.audience`, `scope` has each of `http.scopes`, `exp` in the future and at most an hour after `iat`, no `local_user_claim`. Exits 1 on a failure. Not the signature: the gateway checks it |
 | `credentials [NAME…]` | the named agents' credentials, or all agents', as JSON: `{"<name>": {"credentials": [{"name", "stored", "stored_at"?, "used_by": ["model"\|"gateway"], "held_by"?: "openshell"}], "missing": ["<cred>"]}}`. Names only, never a value. A credential the configuration names (`model.credential`; an OpenShell agent's gateway credential) that is not stored is listed with `stored: false` and in `missing`: the agent does not start without it. An OpenShell agent's gateway credential is `held_by` OpenShell, `stored` once its relay's socket is enabled. Needs root (the store is root's) |
 | `remove-credential NAME CRED [--force]` | removes a stored credential; the one `model.credential` names only with `--force`. Refuses `gateway-token` and `gateway-client-secret`, which OpenShell holds |
-| `pause NAME`, `resume NAME` | §8 (gateway data and `/v1/pause`) |
+| `pause NAME`, `resume NAME` | §8 (gateway data and `/v1/pause`), with root's record `pause.set` or `pause.cleared` (§10) |
 | `chat NAME [--thread ID] [--message TEXT]` | a conversation over the agent's AG-UI endpoint (§11), as the caller: each line of standard input is a message of one thread (`--thread`: that one; otherwise a new one), the answer printed as its events come (text, tool calls, approvals pending and resolved, limits); `--message` sends one message and ends. A run that ends in `RUN_ERROR`, or a `409`, makes the exit status 1 |
 | `enable CATEGORY… \| --all` | enables task categories on a `diagnostics-only` or partly enabled host (§6b): writes `_enablement.yaml` and the record `categories.enabled`, and returns once the gateway's OPA has loaded it. The categories start supervised. Refuses a category not in the catalog |
 | `disable CATEGORY… \| --all` | disables task categories again (§6b, #110); `--all` returns the host to `diagnostics-only`. Writes `_enablement.yaml` and the record `categories.disabled`. Refused, naming what is in the way, while an agent has a permission in a category it disables or has one promoted; `diagnostics` is never disabled |
@@ -1865,22 +1948,23 @@ standard error:
 | `seal --rekey [--accept NAME…]` | a new key for the seal (a lost or changed one, §6b): signs again, with it, the categories' state, the agents' data and the issuers that verify against the seal so far, and what `--accept` names (`_enablement`, an agent, `_http`); nothing changes when anything else does not verify. Records `gateway.data` (`AGENT_DATA=_seal`) |
 | `issuers [--add ISSUER…] [--remove ISSUER…]` | the token issuers trusted for agents over HTTPS (`_http.yaml`, §6, §16a), one per line; `--add` (an `https://` URL, as the tokens' `iss`) and `--remove` change them first, signed on a host whose seal covers agent data, and wait for the gateway's OPA |
 | `feedback NAME ACTIVITY [--hypothesis ID=confirmed\|rejected\|unsure…] [--plan useful\|not_useful] [--executed] [--comment TEXT]` | feedback on an activity's report (§4a), recorded as `diagnosis.feedback` with the person |
-| `knowledge [list] [--state proposed\|approved\|rejected\|expired]` | the learnings (§9a) as JSON, oldest first, each with its state now (an approval past `expires` is `expired`) |
-| `knowledge show ID` | one learning as JSON |
-| `knowledge approve ID [--reason TEXT]` | lets agents find a proposed learning, or one approved before or expired, for 90 days from now; recorded as `knowledge.decided` with the person |
+| `knowledge [list] [--state proposed\|approved\|rejected\|expired]` | the learnings (§9a) as JSON, oldest first, each with its state now (an approval past `expires` is `expired`) and its `digest`. A file of the store that is no entry is named on standard error and left out |
+| `knowledge show ID` | one learning as JSON, with its `digest` |
+| `knowledge approve ID [--reason TEXT] [--digest HEX]` | lets agents find a proposed learning, or one approved before or expired, for 90 days from now; recorded as `knowledge.decided` with the person and the digest. With `--digest`, refuses a learning whose digest is another by now (it changed since it was shown). Refuses an entry `propose` would not have stored (§9a) |
 | `knowledge reject ID --reason TEXT` | keeps a learning from agents for good; recorded as `knowledge.decided` |
 | `knowledge expire ID [--reason TEXT]` | takes an approval back; recorded as `knowledge.expired` |
 | `playbooks` | the playbooks (§14c), as JSON: `{"<playbook>": {"title", "description", "needs"?, "steps": [{"tool", "why", "optional"?}], "look_for", "file", "error"?}}`, where `error` says why a file cannot be used. Needs no root |
-| `stop-all`, `release-all` | the emergency stop (§8) and its end. `release-all` starts again the agents' sockets and schedule timers that are enabled: what an administrator disabled stays stopped. Both record who (`_control.by`: the person behind `sudo`, `SUDO_USER`, else `USER`) and when (`at`) |
-| `delete NAME [--keep-state]` | disables and stops units; removes configuration, gateway data, credentials, drop-ins, timers and, unless kept, state. The user stays, since uids are not reused while files may still belong to them |
+| `stop-all`, `release-all` | the emergency stop (§8) and its end. `release-all` starts again the agents' sockets and schedule timers that are enabled: what an administrator disabled stays stopped. Both record who (`_control.by`: the person behind `sudo`, `SUDO_USER`, else `USER`) and when (`at`). `stop-all` exits with 1, naming them, when a sandbox could not be stopped |
+| `stopped` | whether the emergency stop is set, for the units (`ExecCondition=`, §15): exit status 0 when it is not, 1 when it is or `_control.yaml` cannot be read or does not say |
+| `delete NAME [--keep-state]` | disables and stops units; removes configuration, gateway data, credentials, drop-ins, timers and, unless kept, state. The user stays, since uids are not reused while files may still belong to them. An OpenShell agent (by its `agent.yaml`, or its `openshell.env` where that does not load): its sandbox, then, once that is gone, its provider (which holds the gateway credential) and profile; what OpenShell did not delete is an error that names it, after the agent is removed from the host |
 | `trigger NAME_SCHEDULE` | starts the schedule's activity (run by `agent-schedule@.service`) |
 | `event NAME_EVENT_UNIT` | starts the event's activity for a unit that failed, damped (run by `agent-event@.service`, §15) |
 | `list` | the agents |
 | `show [NAME…]` | the gateway data (§6) of the named agents, or of all, and the emergency stop (§8), as JSON: `{"agents": {"<name>": {"mode", "paused", "paused_by"?, "permissions", "categories"?}}, "control": {"stopped", "by"?, "at"?}, "enablement"?: {"state", "enabled", "changed_by", "record", "tampered"?}, "agents_sealed", "issuers_tampered"?, "seal_tampered"?}`, where `categories` is §6a's entries and `enablement` §6b's state (absent: every category), with `tampered` saying why it does not match its record; each agent may have `tampered` too, and `agents_sealed`, `issuers_tampered` and `seal_tampered` are the seal of the agents' data (§6b). Needs no root: the files are readable by everyone; without access to the journal there is no tamper check |
 | `categories` | the catalog (§6a), as JSON: `{"<category>": {"title", "description"?}}`. Needs no root |
 | `promote NAME CATEGORY --envelope FILE [--despite-readiness --reason TEXT]`, `demote NAME CATEGORY [--reason TEXT]` | a category's promotion with its envelope (`FILE` `-` is stdin), and its demotion (§6a). They write `categories.<category>` in the gateway data and a promotion record (§10), and return once the gateway has loaded the change, as `mode` does. `promote` refuses a category that is not ready, naming what is not met, unless it is given `--despite-readiness` with a reason; its record's `AGENT_READINESS` is the category's measures |
-| `evaluate` | the demotion evaluator (§6a), which `custos-demote.service` runs: demotes every bounded category whose override rate or rollback conditions say so, printing one line per demotion, and posts a notice of each to the gateway's approvers (mcp-gateway's `POST /v1/notices` on its control socket, as root: about `agent-<name>`, for the servers of the category's permissions, severity `warning`), printing how that went. A notice the gateway refuses leaves the demotion as it is. An agent whose journal it cannot read is reported, and the others are still evaluated |
-| `review NAME [CATEGORY…]`, `review NAME CATEGORY ACTIVITY CALL ok\|incident [--reason TEXT]` | the review (§6a). Without a verdict: per category promoted since (bounded, or demoted after a promotion) the week's autonomous actions still to review, as JSON: `{"agent", "categories": {"<category>": {"mode", "actions", "reviewed", "pending": [{"activity", "call", "tool", "outcome", "at", "args_sha256"?, "decision_id"?}]}}}`. With one: records `category.review` (the person behind `sudo` as `AGENT_BY`) for an action that ran without an approval in the last week; `incident` needs a reason and demotes a bounded category. Reads the journal: root or `systemd-journal`; a verdict needs root |
+| `evaluate` | the demotion evaluator (§6a), which `custos-demote.service` runs: demotes every bounded category whose override rate or rollback conditions say so, printing one line per demotion, and posts a notice of each to the gateway's approvers (mcp-gateway's `POST /v1/notices` on its control socket, as root: about `agent-<name>`, for the servers of the category's permissions, severity `warning`), printing how that went. A notice the gateway refuses leaves the demotion as it is. An agent whose journal it cannot read (a read of the journal ends after 2 minutes or 256 MiB, §10) is reported as not evaluated, the others are still evaluated, and the exit status is not 0 |
+| `review NAME [CATEGORY…]`, `review NAME CATEGORY ACTIVITY CALL ok\|incident [--reason TEXT] [--decision ID]` | the review (§6a). Without a verdict: per category promoted since (bounded, or demoted after a promotion) the week's autonomous actions still to review, as JSON: `{"agent", "categories": {"<category>": {"mode", "actions", "reviewed", "agent_only", "pending": [{"activity", "call", "tool", "outcome", "at", "args_sha256"?, "decision_id"?, "agent_only"?}]}}}`, where `agent_only` counts, and marks, the actions only the agent recorded. With one: records `category.review` (the person behind `sudo` as `AGENT_BY`) for an action that ran without an approval in the last week; `incident` needs a reason and demotes a bounded category. Where several calls ran under one activity and call (the agent's to name), the verdict is for the one still to review, or `--decision ID` says which, by the gateway's decision id. Reads the journal: root or `systemd-journal`; a verdict needs root |
 | `readiness NAME [CATEGORY…]` | the readiness of the agent's categories (those its permissions name), or of the given ones, as JSON: `{"agent", "thresholds": {"observation_days", "proposals", "override_rate", "incident_rate", "window_days"}, "categories": {"<category>": {"proposals", "approved", "declined", "cancelled", "reviewed", "review_overrides", "overrides", "override_rate", "incidents", "incident_rate", "tools", "distinct_calls", "observed_days", "first_proposal"?, "ready", "unmet"?}}, "diagnostics": {"reports", "hypotheses", "quotes", "verified_quotes", "with_feedback", "confirmed", "rejected", "unsure", "plans_useful", "plans_not_useful", "plans_executed", "confirmed_rate"}, "diagnostics_apply"}` (§6a; `diagnostics` §6b; `diagnostics_apply`: they count in the readiness, the host started diagnostics-only). Reads the agent's journal and mcp-gateway's, so it needs root or the `systemd-journal` group |
 
 ## 17a. `custos-setup` (draft, O16)

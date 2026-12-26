@@ -1,6 +1,7 @@
 package oshsetup
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"syscall"
@@ -91,8 +92,8 @@ func TestHomeRegistrationRegularFilesOnly(t *testing.T) {
 	}
 }
 
-// writeHome makes missing directories and the file as the user's: given
-// through the confined root and the file's descriptor.
+// writeHome makes missing directories and the file as the user's: each
+// given through its own descriptor, opened in the confined root.
 func TestWriteHomeOwnership(t *testing.T) {
 	a, r, _ := oshHost(t, "container")
 	s := &setup{a: a, u: account{name: "osh", uid: 1001, gid: 1001, home: "/home/osh"}}
@@ -100,7 +101,7 @@ func TestWriteHomeOwnership(t *testing.T) {
 	if err != nil || !changed {
 		t.Fatal(changed, err)
 	}
-	for _, want := range []string{"lchown .config/new 1001:1001", "lchown .config/new/dir 1001:1001", "/home/osh/.config/new/dir/f.conf.custos-"} {
+	for _, want := range []string{"/home/osh/.config/new 1001:1001", "/home/osh/.config/new/dir 1001:1001", "/home/osh/.config/new/dir/f.conf.custos-"} {
 		if !ran(r, want) {
 			t.Errorf("not: %s\n%s", want, strings.Join(r.Cmds, "\n"))
 		}
@@ -113,5 +114,110 @@ func TestWriteHomeOwnership(t *testing.T) {
 	}
 	if _, err := s.writeHome("/etc/passwd", []byte("x"), 0o644); err == nil {
 		t.Error("a path outside the home was written")
+	}
+}
+
+// O8: a file with a second name is not read for the setup: the other
+// name may be a file of someone else's, outside the home.
+func TestHomeRefusesAHardLink(t *testing.T) {
+	a, _, _ := oshHost(t, "container")
+	put(t, a, "/etc/secret", "root's alone\n")
+	p := a.Path("/home/osh/.config/openshell/gateway.toml")
+	os.Remove(p)
+	if err := os.Link(a.Path("/etc/secret"), p); err != nil {
+		t.Skip("no hard links here:", err)
+	}
+	s := &setup{a: a, u: account{name: "osh", uid: 1001, gid: 1001, home: "/home/osh"}}
+	if _, err := s.readHome("/home/osh/.config/openshell/gateway.toml"); err == nil || !strings.Contains(err.Error(), "hard links") {
+		t.Errorf("a hard link was read: %v", err)
+	}
+	if _, err := s.homeFiles("/home/osh/.config/openshell"); err == nil || !strings.Contains(err.Error(), "hard links") {
+		t.Errorf("a hard link was read for root's copy: %v", err)
+	}
+	if err := Setup(a, Options{User: "osh", Driver: "container"}); err == nil {
+		t.Error("the setup took a gateway.toml with a second name")
+	}
+	if _, err := os.Stat(a.Path("/root/.config/openshell/gateway.toml")); err == nil {
+		t.Error("the linked file was copied to root's registration")
+	}
+}
+
+// O8: root's copy of the registration reads a handful of small files; a
+// home with more files, more bytes or more entries is refused, also
+// under --check, and nothing of it is copied.
+func TestHomeFilesAreBounded(t *testing.T) {
+	limits := func(files, total, entries int) {
+		oldF, oldT, oldE := maxHomeFiles, maxHomeTotal, maxHomeEntries
+		t.Cleanup(func() { maxHomeFiles, maxHomeTotal, maxHomeEntries = oldF, oldT, oldE })
+		maxHomeFiles, maxHomeTotal, maxHomeEntries = files, total, entries
+	}
+	for _, c := range []struct {
+		name string
+		fill func(a string)
+		says string
+	}{
+		{"files", func(dir string) {
+			for i := range 40 {
+				os.WriteFile(fmt.Sprintf("%s/f%02d", dir, i), []byte("x"), 0o644)
+			}
+		}, "more than 20 files"},
+		{"bytes", func(dir string) {
+			for i := range 5 {
+				os.WriteFile(fmt.Sprintf("%s/big%d", dir, i), []byte(strings.Repeat("x", 1000)), 0o644)
+			}
+		}, "larger than 4096 bytes together"},
+		{"entries", func(dir string) {
+			for i := range 120 {
+				os.Mkdir(fmt.Sprintf("%s/d%03d", dir, i), 0o755)
+			}
+		}, "more than 100 entries"},
+	} {
+		for _, check := range []bool{false, true} {
+			a, _, _ := oshHost(t, "systemd")
+			limits(20, 4096, 100)
+			if err := Setup(a, Options{User: "osh", Driver: "systemd"}); err != nil {
+				t.Fatalf("%s: the registration as it is does not fit the test's limits: %v", c.name, err)
+			}
+			c.fill(a.Path("/home/osh/.config/openshell/gateways/openshell"))
+			err := Setup(a, Options{User: "osh", Driver: "systemd", Check: check})
+			if err == nil || !strings.Contains(err.Error(), c.says) {
+				t.Errorf("%s (check %v): %v, want %q", c.name, check, err, c.says)
+			}
+			for _, f := range []string{"f00", "big0"} {
+				if _, err := os.Stat(a.Path("/root/.config/openshell/gateways/openshell/" + f)); err == nil {
+					t.Errorf("%s (check %v): %s was copied", c.name, check, f)
+				}
+			}
+		}
+	}
+}
+
+// O5: what the gateway user wrote (a value of gateway.toml, a file's
+// name) reaches root's terminal quoted: no escape sequence of theirs.
+func TestHomeValuesArePrintedQuoted(t *testing.T) {
+	a, _, _ := oshHost(t, "container")
+	esc := "\x1b]0;owned\x07\x1b[2J"
+	put(t, a, "/home/osh/.config/openshell/gateway.toml", "[openshell]\nversion = 1"+esc+"\n")
+	err := Setup(a, Options{User: "osh", Driver: "container"})
+	if err == nil || strings.Contains(err.Error(), "\x1b") || !strings.Contains(err.Error(), `\x1b]0;owned`) {
+		t.Errorf("version: %q", err)
+	}
+	// The driver's name the gateway used, in the note.
+	a, _, _ = oshHost(t, "systemd")
+	put(t, a, "/home/osh/.config/openshell/gateway.toml", "[openshell]\nversion = 2\n[openshell.gateway]\ncompute_driver = \"x"+esc+"\"\n")
+	if err := Setup(a, Options{User: "osh", Driver: "systemd"}); err != nil {
+		t.Fatal(err)
+	}
+	out := fmt.Sprint(a.Out)
+	if strings.Contains(out, "\x1b") || !strings.Contains(out, `\x1b]0;owned`) {
+		t.Errorf("the note: %q", out)
+	}
+	// A file's name, in an error about it.
+	a, _, _ = oshHost(t, "systemd")
+	dir := a.Path("/home/osh/.config/openshell/gateways/openshell")
+	os.WriteFile(dir+"/big"+esc, []byte(strings.Repeat("x", maxHomeFile+1)), 0o644)
+	err = Setup(a, Options{User: "osh", Driver: "systemd"})
+	if err == nil || strings.Contains(err.Error(), "\x1b") || !strings.Contains(err.Error(), `\x1b]0;owned`) {
+		t.Errorf("a file's name: %q", err)
 	}
 }

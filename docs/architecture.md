@@ -43,7 +43,7 @@ A package imports only packages from rows above its own layer.
 | 0 | `internal/clienttools` | agent | tools an AG-UI frontend defines, per session | §11 |
 | 0 | `internal/openai` | agent | the model client for OpenAI-compatible endpoints | §14 |
 | 0 | `internal/gatewayctl` | root | mcp-gateway's control API: notices to approvers, a server's instances | §7, §8 |
-| 0 | `internal/readiness` | root | promotion readiness measured from records and the gateway's audit log; the review sample; the diagnostics history | §6a, §4a |
+| 0 | `internal/readiness` | root | promotion readiness measured from records and the gateway's audit log; the review sample; the diagnostics history; reading the journal within bounds and by journald's trusted fields | §6a, §4a |
 | 0 | `internal/testutil` | tests | a scripted model | |
 | 0 | `pkg/openshell` | public | OpenShell's sandbox policy and the gateway's provider profile from a `Sandbox` the caller fills, and a developer workstation's gateway-wide policy (`Workstation`); reads no configuration of Custos | §16a |
 | 1 | `internal/config` | both | `agent.yaml`: reading and checking | §14 |

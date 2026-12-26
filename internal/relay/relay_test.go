@@ -241,3 +241,35 @@ func TestPeerUIDBeforeAccept(t *testing.T) {
 		t.Errorf("uid %d, %v; want %d (the listener's)", uid, err, os.Getuid())
 	}
 }
+
+// A line longer than a record can be is passed over, to its end, and the
+// records after it are written: it does not end the stream (security
+// review before 1.0, I3).
+func TestBridgePassesOverALongLine(t *testing.T) {
+	rec := func(e string) string { return `{"contract":"1","name":"pp","event":"` + e + `","message":"m"}` + "\n" }
+	long := strings.Repeat("x", 2<<20)
+	var sizes []int
+	for name, stream := range map[string]string{
+		"a long line":                rec("invocation.start") + long + "\n" + rec("invocation.end"),
+		"a long line with a record":  rec("invocation.start") + `{"contract":"1","name":"pp","event":"tool.call","message":"` + long + `"}` + "\n" + rec("invocation.end"),
+		"a long line at the end":     rec("invocation.start") + rec("invocation.end") + long,
+		"a record without a newline": long + "\n" + rec("invocation.start") + strings.TrimSuffix(rec("invocation.end"), "\n"),
+	} {
+		m := &journal.Memory{}
+		sizes = nil
+		n, err := BridgeSkipping(strings.NewReader(stream), "pp", m, func(size int) { sizes = append(sizes, size) })
+		if err != nil || n != 2 || len(m.Records) != 2 || m.Records[0].Event != "invocation.start" || m.Records[1].Event != "invocation.end" {
+			t.Errorf("%s: %d records, %v: %+v", name, n, err, m.Records)
+		}
+		if len(sizes) != 1 || sizes[0] < 2<<20 {
+			t.Errorf("%s: passed over %v", name, sizes)
+		}
+	}
+	// A line of exactly the most is read; Bridge passes over the same way.
+	pad := MaxLine - len(rec("agent.start")) - len(`,"reason":""`)
+	exact := `{"contract":"1","name":"pp","event":"agent.start","message":"m","reason":"` + strings.Repeat("r", pad) + `"}` + "\n"
+	m := &journal.Memory{}
+	if n, err := Bridge(strings.NewReader(exact+long+"\n"+exact), "pp", m); err != nil || n != 2 || len(exact) != MaxLine {
+		t.Errorf("lines of %d bytes: %d records, %v", len(exact), n, err)
+	}
+}

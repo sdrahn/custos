@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -166,7 +169,7 @@ func TestProposeOnce(t *testing.T) {
 			t.Errorf("%s: %v", st, err)
 		}
 	}
-	if l, _ := s.Store.List(); len(l) != 1 {
+	if l, _, _ := s.Store.List(); len(l) != 1 {
 		t.Errorf("%d learnings stored", len(l))
 	}
 }
@@ -190,7 +193,7 @@ func TestProposeRefused(t *testing.T) {
 			t.Logf("%s: %v", what, err)
 		}
 	}
-	if l, _ := s.Store.List(); len(l) != 0 {
+	if l, _, _ := s.Store.List(); len(l) != 0 {
 		t.Errorf("stored: %+v", l)
 	}
 	s.Agent, s.Why = "", errors.New("not an agent")
@@ -356,5 +359,68 @@ func TestOpenShellAgentRecords(t *testing.T) {
 	}
 	if _, err := s.Propose(proposal("Without SystemMaxUse the journal can fill /var.", SourceArg{Agent: "sb", Activity: "o-1", Evidence: []string{"e1"}})); err != nil {
 		t.Errorf("the OpenShell agent's own: %v", err)
+	}
+}
+
+// The journal is asked by journald's trusted fields (the agents' units'
+// slice or unit, root's _UID), so that what a local user writes under an
+// agent's name is not read at all, however much it is (security review
+// before 1.0, R3 and K6).
+func TestJournalIsAskedByTrustedFields(t *testing.T) {
+	s, _ := newServer(t)
+	read := s.Journal
+	var asked []string
+	s.Journal = func(args ...string) ([]byte, error) {
+		asked = append(asked, strings.Join(args, " "))
+		return read(args...)
+	}
+	if o, err := s.Outcomes(OutcomesArgs{}); err != nil || len(o) != 4 {
+		t.Fatalf("outcomes: %d, %v", len(o), err)
+	}
+	if _, err := s.Propose(proposal("Without SystemMaxUse the journal can fill /var.")); err != nil {
+		t.Fatal(err)
+	}
+	since := "--since @" + strconv.FormatInt(t0.Add(time.Hour-OutcomesSince).Unix(), 10)
+	want := []string{
+		since + " _SYSTEMD_SLICE=system-agent.slice AGENT_EVENT=invocation.end AGENT_EVENT=diagnosis.report + " +
+			"_UID=0 AGENT_EVENT=invocation.end AGENT_EVENT=diagnosis.report AGENT_EVENT=diagnosis.feedback",
+		"_SYSTEMD_UNIT=agent@web-triage.service AGENT_NAME=web-triage AGENT_INVOCATION=e-1 AGENT_EVENT=invocation.end AGENT_EVENT=diagnosis.report + " +
+			"_SYSTEMD_UNIT=agent-openshell@web-triage.service _UID=0 AGENT_NAME=web-triage AGENT_INVOCATION=e-1 AGENT_EVENT=invocation.end AGENT_EVENT=diagnosis.report + " +
+			"_UID=0 AGENT_NAME=web-triage AGENT_INVOCATION=e-1 AGENT_EVENT=diagnosis.feedback",
+	}
+	if len(asked) != 2 || asked[0] != want[0] || asked[1] != want[1] {
+		t.Errorf("the journal was asked\n%s\nwant\n%s", strings.Join(asked, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A file in the store that is no entry is left out of a search, which
+// neither fails nor waits on it (security review before 1.0, I9).
+func TestSearchLeavesOutWhatIsNoEntry(t *testing.T) {
+	s, _ := newServer(t)
+	e, err := s.Propose(proposal("Without SystemMaxUse the journal can fill /var."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := t0.Add(30 * time.Minute)
+	exp := at.Add(knowledge.Lifetime)
+	e.State, e.DecidedBy, e.Decided, e.Expires = knowledge.Approved, "carol", &at, &exp
+	if err := s.Store.Put(e); err != nil {
+		t.Fatal(err)
+	}
+	os.Symlink("/dev/zero", filepath.Join(s.Store.Dir, "k-00000000000000b1.json"))
+	if err := syscall.Mkfifo(filepath.Join(s.Store.Dir, "k-00000000000000b2.json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if f, err := s.Search(SearchArgs{Query: "journal"}); err != nil || len(f) != 1 || f[0].ID != e.ID {
+			t.Errorf("search: %+v, %v", f, err)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("search does not end")
 	}
 }

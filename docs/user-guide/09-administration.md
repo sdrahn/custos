@@ -34,7 +34,7 @@ person behind `sudo` (`SUDO_USER`), else `USER`.
 | `agent-admin owners NAME [RULE…]` | who may approve its calls besides the servers' approvers ([chapter 7](07-approvals.md#who-may-decide)) |
 | `agent-admin permissions NAME < list.yaml` | replace its permissions |
 | `agent-admin categories` | the task categories, as JSON (no root needed) |
-| `agent-admin review NAME [CATEGORY]`, `agent-admin review NAME CATEGORY ACTIVITY CALL ok\|incident [--reason TEXT]` | the actions of promoted categories to review, and a verdict ([chapter 6](06-permissions-and-modes.md#review)) |
+| `agent-admin review NAME [CATEGORY]`, `agent-admin review NAME CATEGORY ACTIVITY CALL ok\|incident [--reason TEXT] [--decision ID]` | the actions of promoted categories to review, and a verdict ([chapter 6](06-permissions-and-modes.md#review)) |
 | `agent-admin evaluate` | the demotion evaluator, as `custos-demote.timer` runs it ([chapter 6](06-permissions-and-modes.md#auto-demote)) |
 | `agent-admin readiness NAME [CATEGORY]` | whether a category is ready to promote, as JSON ([chapter 6](06-permissions-and-modes.md#readiness)) |
 | `agent-admin promote NAME CATEGORY --envelope FILE [--despite-readiness --reason TEXT]` | let a category act without approval within its windows ([chapter 6](06-permissions-and-modes.md#promote)) |
@@ -95,7 +95,7 @@ envelope for promoting them. Templates are in
 | `triage` | any | advisory | looks into a problem you describe: failed units and their logs, disk space, updates, snapshots, the firewall; reports the likely cause and next steps | none |
 | `exposure-watch` | any | advisory | reports the firewall's zones, the services they allow and the running services, weekly | none |
 | `learner` | any | advisory | reads the activities that ended, with their reports and your feedback, and proposes what held up as learnings ([below](#learnings)); daily | none: read-only permissions on the server `knowledge` in `diagnostics`; a learning counts only once you approve it |
-| `service-doctor` | any | supervised | finds failed or flapping units, works out why from their logs, restarts or reloads them; hourly report | start, restart, reload: `config-lifecycle`; stop, disable: an approval every time |
+| `service-doctor` | any | supervised | finds failed or flapping units, works out why from their logs, restarts or reloads them; hourly report | start, restart, reload of a service: `config-lifecycle`; stop, disable: an approval every time |
 | `patch-pilot` | classic | supervised | lists the updates, takes a snapper snapshot, installs them with zypp one package at a time; a report on working days | install and snapshot: `patch-errata`; restart a service: `config-lifecycle` |
 | `patch-pilot-transactional` | transactional | supervised | updates an immutable system into a new snapshot with mcp-server-tukit; a report on working days | update, clean up: `patch-errata`; reboot, apply, rollback: an approval every time |
 | `disk-watch` | classic | supervised | reports file systems more than 85 % full and old snapper snapshots that could go; daily | deleting snapshots: an approval every time |
@@ -105,6 +105,12 @@ envelope for promoting them. Templates are in
 ones (SLE Micro, Leap Micro, a transactional SLES) have a read-only one
 and are updated with transactional-update. `agent-admin templates`
 says which this system is.
+
+The `config-lifecycle` permission of `service-doctor`, `patch-pilot` and
+a chain's fixer is for services only: no target, socket or timer, and no
+instance of a template (`name@instance.service`, as the agents' own
+units are). For an agent created before 1.0.0, see
+[below](#compare-template).
 
 ```bash
 agent-admin templates                                   # the templates, as JSON
@@ -331,6 +337,14 @@ tools, limits, interaction, and permissions. An applied configuration
 restarts the agent, as `edit` does. Applying permissions is refused for a
 task category that is not enabled, as `create --template` is.
 
+An agent created from `service-doctor`, `patch-pilot` or a chain's
+fixer before 1.0.0 has a `config-lifecycle` permission that names the
+action and no unit. Promoted, it would be for every unit: `rescue.target`
+and another agent's unit too. The templates now name services only
+(`name: '^[A-Za-z0-9][A-Za-z0-9:_.-]*\.service$'`). `agent-admin compare
+NAME` shows the difference, and `agent-admin apply-template NAME
+--permissions` gives the agent the template's permission.
+
 In Cockpit: **Custos**, **Agents**, the agent, **Template**: **Compare
 with the template** shows both differences. **Use the template's
 configuration**, **Use the template's permissions** or **Use both** take
@@ -402,6 +416,13 @@ Pausing does two things. The gateway denies the agent every call
 agent does. And the agent holds its activities before their next model or
 tool call and refuses new ones (`409`). Resuming lets them go on. The
 journal has `agent.paused` and `agent.resumed`.
+
+A paused agent stays paused when its process ends and starts again (it
+exits when idle, and its socket starts it for the next request): the
+agent keeps the pause in its state directory
+(`/var/lib/agents/NAME/paused.json`) until it is resumed. If that file
+cannot be read, the agent starts paused and says so in the journal;
+`agent-admin resume NAME` ends it.
 
 ## Stopping, starting and restarting an agent {#stop}
 
@@ -705,6 +726,13 @@ agent-admin knowledge reject k-3f2a9c0d1e4b5a67 --reason "it quotes the log in o
 agent-admin knowledge expire k-3f2a9c0d1e4b5a67 --reason "nginx was replaced"
 ```
 
+`show` and `list` give each learning's `digest`, of its text, what it
+applies to and its sources. `approve --digest HEX` approves only what
+you were shown: if the learning's file holds something else by then, it
+is refused, and the record of your decision names the digest. A
+learning with characters that do not show (zero-width ones, variation
+selectors, fillers) is not approved either.
+
 Cockpit's Learnings tab ([chapter 8](08-cockpit.md#learnings)) does the
 same, with the activities each learning rests on linked to their
 reports. An approval holds for 90 days; approving it again renews it.
@@ -735,8 +763,12 @@ agent-admin release-all
 `/etc/mcp-gateway/policy/agents/_control.yaml`: once the gateway has
 it, it denies every agent everything, on every backend. Then it stops
 every agent's socket and service, every OpenShell sandbox and every
-schedule timer. An agent started by hand afterwards is still denied by
-the gateway. `release-all` sets `stopped: false`, recording who released
+schedule timer. It exits with 1 and names a sandbox it could not stop.
+While the stop is set, no agent starts: each agent's unit, each
+schedule's and each event's asks for the flag first (`agent-admin
+stopped`), so nothing comes back after a reboot or when started by
+hand, and the gateway denies every call besides. `release-all` sets
+`stopped: false`, recording who released
 it, and starts again every agent's socket and schedule timer that is
 enabled: an agent or a schedule you disabled stays stopped. Paused
 agents stay paused. In Cockpit: **Stop all agents** in the header, and

@@ -205,12 +205,10 @@ func Apply(a *admin.Admin, name, tmpl string, configuration, permissions bool) e
 		did = append(did, "configuration")
 	}
 	if permissions {
-		d, err := a.ReadGateway(name)
-		if err != nil {
-			return err
-		}
-		d.Permissions = perms
-		if err := a.WriteGateway(name, d, false); err != nil {
+		if err := a.UpdateGateway(name, func(d *admin.GatewayData) (bool, error) {
+			d.Permissions = perms
+			return false, nil
+		}); err != nil {
 			return err
 		}
 		did = append(did, fmt.Sprintf("%d permissions", len(perms)))

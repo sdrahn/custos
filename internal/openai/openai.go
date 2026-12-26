@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	oai "github.com/openai/openai-go/v3"
@@ -127,6 +128,21 @@ var transport = func() *http.Transport {
 	return t
 }()
 
+// errorLen bounds what is kept of a server's error message.
+const errorLen = 300
+
+// oneLine is a server's error message as the agent's error carries it
+// into the journal, the activity and the client's stream: one line
+// without control characters, at most errorLen characters. The server
+// chooses the text and its length.
+func oneLine(s string) string {
+	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+	if r := []rune(s); len(r) > errorLen {
+		s = string(r[:errorLen]) + "…"
+	}
+	return s
+}
+
 func (m *Model) generate(ctx context.Context, req *model.LLMRequest) (*model.LLMResponse, error) {
 	params, schemas, err := m.request(req)
 	if err != nil {
@@ -158,7 +174,7 @@ func (m *Model) generate(ctx context.Context, req *model.LLMRequest) (*model.LLM
 		return nil, fmt.Errorf("model endpoint: HTTP %d: %.200s", got.status, got.body)
 	}
 	if said.Error != nil {
-		return nil, fmt.Errorf("model endpoint: %s", said.Error.Message)
+		return nil, fmt.Errorf("model endpoint: %s", oneLine(said.Error.Message))
 	}
 	if err != nil || got.status != http.StatusOK || len(r.Choices) == 0 {
 		return nil, fmt.Errorf("model endpoint: HTTP %d: %.200s", got.status, got.body)

@@ -18,10 +18,10 @@ func (g *Governor) beforeRun(ictx agent.InvocationContext) (*genai.Content, erro
 	s := ictx.Session()
 	id := ictx.InvocationID()
 	g.mu.Lock()
-	st, ok := g.expect[s.ID()]
-	delete(g.expect, s.ID())
-	if !ok {
-		st = Start{Origin: Origin{Kind: "api", By: s.UserID()}}
+	st := Start{Origin: Origin{Kind: "api", By: s.UserID()}}
+	if e := g.expect[sessionKey(s.UserID(), s.ID())]; e != nil {
+		st = *e
+		delete(g.expect, sessionKey(s.UserID(), s.ID()))
 	}
 	root := Ref{Agent: g.cfg.Name, Activity: id}
 	if st.Root != nil {
@@ -105,7 +105,7 @@ func (g *Governor) afterRun(ictx agent.InvocationContext) {
 	case ictx.Err() != nil:
 		a.State = StateFailed
 		if a.Reason == "" {
-			a.Reason = ictx.Err().Error()
+			a.Reason = BoundReason(ictx.Err().Error())
 		}
 	default:
 		a.State = StateFinished
@@ -132,5 +132,5 @@ func (g *Governor) limit(in *invocation, invID, name string, value int) {
 	g.log.Log(journal.LimitExceeded, fmt.Sprintf("Limit %s (%d) reached", name, value), journal.Fields{
 		"SESSION": in.session, "INVOCATION": invID, "USER": in.user, "OUTCOME": "limit", "REASON": name + "=" + strconv.Itoa(value),
 	})
-	g.publish(Event{Kind: EvLimitExceeded, Session: in.session, Invocation: invID, Limit: name, Value: value})
+	g.publish(Event{Kind: EvLimitExceeded, User: in.user, Session: in.session, Invocation: invID, Limit: name, Value: value})
 }

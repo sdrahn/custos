@@ -26,9 +26,10 @@ const (
 	EvLimitExceeded    = "agent.limit.exceeded"
 )
 
-// Event is published to the subscribers of a session.
+// Event is published to the subscribers of a user's session.
 type Event struct {
 	Kind        string
+	User        string
 	Session     string
 	Invocation  string
 	CallID      string
@@ -239,8 +240,9 @@ type Governor struct {
 	mu       sync.Mutex
 	inv      map[string]*invocation
 	inflight []*Call // in start order
+	// subs and expect are per user and session (sessionKey).
 	subs     map[string]map[chan Event]struct{}
-	expect   map[string]Start
+	expect   map[string]*Start
 	ended    []*Activity // oldest first, at most History
 	paused   bool
 	resume   chan struct{}     // closed on Resume
@@ -250,6 +252,8 @@ type Governor struct {
 	// historyPath keeps them across restarts (Keep); historyErr is the
 	// last failure to write it.
 	historyPath, historyErr string
+	// pausePath keeps the pause across restarts (KeepPause).
+	pausePath string
 }
 
 // New returns a governor for the agent cfg, writing records to log.
@@ -261,7 +265,7 @@ func New(cfg *config.Config, log journal.Logger) *Governor {
 		},
 		inv:      map[string]*invocation{},
 		subs:     map[string]map[chan Event]struct{}{},
-		expect:   map[string]Start{},
+		expect:   map[string]*Start{},
 		reasons:  map[string]string{},
 		hostStep: map[string]int{},
 		nudges:   map[string]bool{},
@@ -284,28 +288,38 @@ func (g *Governor) Plugin() (*plugin.Plugin, error) {
 	})
 }
 
-// Subscribe returns the events of a session until cancel is called.
-func (g *Governor) Subscribe(session string) (<-chan Event, func()) {
+// Subscribe returns the events of user's session until cancel is called.
+func (g *Governor) Subscribe(user, session string) (<-chan Event, func()) {
 	ch := make(chan Event, 32)
+	k := sessionKey(user, session)
 	g.mu.Lock()
-	if g.subs[session] == nil {
-		g.subs[session] = map[chan Event]struct{}{}
+	if g.subs[k] == nil {
+		g.subs[k] = map[chan Event]struct{}{}
 	}
-	g.subs[session][ch] = struct{}{}
+	g.subs[k][ch] = struct{}{}
 	g.mu.Unlock()
 	return ch, func() {
 		g.mu.Lock()
-		delete(g.subs[session], ch)
-		if len(g.subs[session]) == 0 {
-			delete(g.subs, session)
+		delete(g.subs[k], ch)
+		if len(g.subs[k]) == 0 {
+			delete(g.subs, k)
 		}
 		g.mu.Unlock()
 	}
 }
 
+// userOf is the user of a running activity, whose session its events
+// go to; g.mu must be held.
+func (g *Governor) userOf(invocation string) string {
+	if in := g.inv[invocation]; in != nil {
+		return in.user
+	}
+	return ""
+}
+
 // publish must be called with g.mu held.
 func (g *Governor) publish(e Event) {
-	for ch := range g.subs[e.Session] {
+	for ch := range g.subs[sessionKey(e.User, e.Session)] {
 		select {
 		case ch <- e:
 		default: // a slow stream misses an event; the journal has it

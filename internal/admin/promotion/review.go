@@ -29,10 +29,13 @@ type Queue struct {
 type CategoryQueue struct {
 	Mode string `json:"mode"`
 	// Actions: autonomous actions in the last week since the promotion;
-	// Reviewed: of those, the ones with a verdict.
-	Actions  int                `json:"actions"`
-	Reviewed int                `json:"reviewed"`
-	Pending  []readiness.Action `json:"pending"`
+	// Reviewed: of those, the ones with a verdict; AgentOnly: of the
+	// actions, those only the agent recorded (the gateway has no such
+	// call), which are no part of the week's sample.
+	Actions   int                `json:"actions"`
+	Reviewed  int                `json:"reviewed"`
+	AgentOnly int                `json:"agent_only"`
+	Pending   []readiness.Action `json:"pending"`
 }
 
 // reviewData reads what a review needs for an agent: its gateway data,
@@ -69,12 +72,16 @@ func ReviewQueue(a *admin.Admin, name string, only ...string) (*Queue, error) {
 		if cq.Pending == nil {
 			cq.Pending = []readiness.Action{}
 		}
-		for _, x := range acts {
+		covered := readiness.Covered(acts, reviews)
+		for i, x := range acts {
 			if x.At.Before(now.Add(-ReviewWindow)) {
 				continue
 			}
 			cq.Actions++
-			if readiness.Reviewed(x, reviews) {
+			if x.AgentOnly {
+				cq.AgentOnly++
+			}
+			if covered[i] {
 				cq.Reviewed++
 			}
 		}
@@ -96,6 +103,16 @@ func contains(xs []string, x string) bool {
 // category (§6a): ok, or incident (it should not have run), which needs
 // a reason and demotes a bounded category at once.
 func Review(a *admin.Admin, name, cat, activity, call, verdict, by, reason string) error {
+	return ReviewDecision(a, name, cat, activity, call, "", verdict, by, reason)
+}
+
+// ReviewDecision is Review of the action with the gateway's decision id
+// decision ("": the one action of that activity and call). The activity
+// and call are the agent's own, and it can send those of an earlier call
+// again: the verdict is recorded for one call the gateway let through,
+// by its decision id, never for whichever came last under the same ids
+// (security review before 1.0, I2).
+func ReviewDecision(a *admin.Admin, name, cat, activity, call, decision, verdict, by, reason string) error {
 	switch verdict {
 	case readiness.VerdictOK:
 	case readiness.VerdictIncident:
@@ -113,6 +130,9 @@ func Review(a *admin.Admin, name, cat, activity, call, verdict, by, reason strin
 	if activity != "" && !readiness.ValidCall(call) {
 		return fmt.Errorf("%q is not a call id", call)
 	}
+	if decision != "" && !readiness.ValidCall(decision) {
+		return fmt.Errorf("%q is not a decision id", decision)
+	}
 	d, recs, gw, _, err := reviewData(a, name)
 	if err != nil {
 		return err
@@ -121,22 +141,48 @@ func Review(a *admin.Admin, name, cat, activity, call, verdict, by, reason strin
 	if st == nil || st.PromotedBy == "" {
 		return fmt.Errorf("agent %s: category %s has not been promoted: its calls all had approvals", name, cat)
 	}
-	var act *readiness.Action
-	for _, x := range readiness.AutonomousActions(cat, readiness.NewHistory(d.Permissions, recs), recs, gw.Results, promotedAt(st)) {
-		if activity != "" && x.Activity == activity && x.Call == call {
-			x := x
-			act = &x
+	acts := readiness.AutonomousActions(cat, readiness.NewHistory(d.Permissions, recs), recs, gw.Results, promotedAt(st))
+	covered := readiness.Covered(acts, readiness.ReviewMap(cat, readiness.NewHistory(d.Permissions, recs), recs, gw.Reviews))
+	var found, open []readiness.Action
+	for i, x := range acts {
+		if activity == "" || x.Activity != activity || x.Call != call || (decision != "" && x.Decision != decision) {
+			continue
+		}
+		found = append(found, x)
+		if !covered[i] {
+			open = append(open, x)
 		}
 	}
-	if act == nil {
+	// Several calls under one activity and call: the one still to review,
+	// if it is one.
+	if len(found) > 1 && len(open) == 1 {
+		found = open
+	}
+	switch {
+	case len(found) == 0 && decision != "":
+		return fmt.Errorf("agent %s: no action %s of activity %s in category %s with the decision id %s ran without an approval in the last week (agent-admin review %s %s lists them)",
+			name, call, activity, cat, decision, name, cat)
+	case len(found) == 0:
 		return fmt.Errorf("agent %s: no action %s of activity %s in category %s ran without an approval in the last week (agent-admin review %s %s lists them; "+
 			"one listed without an activity is reviewed on the gateway: Cockpit's Approvals tab, mcp-gateway-admin reviews)",
 			name, call, activity, cat, name, cat)
+	case len(found) > 1:
+		var ids []string
+		for _, x := range found {
+			ids = append(ids, x.Decision)
+		}
+		return fmt.Errorf("agent %s: %d calls in category %s ran as action %s of activity %s, which the agent names: say which with --decision ID (the gateway's decision ids: %s)",
+			name, len(found), cat, call, activity, strings.Join(ids, ", "))
 	}
-	a.Record(journal.CategoryReview, name, fmt.Sprintf("%s reviewed %s of agent %s (%s in %s): %s", by, cat, name, act.Tool, activity, verdict), journal.Fields{
+	act := &found[0]
+	fields := journal.Fields{
 		"CATEGORY": cat, "PROMOTION": st.Promotion, "INVOCATION": activity, "CALL_ID": call, "TOOL": act.Tool,
 		"VERDICT": verdict, "BY": by, "REASON": reason, "DECISION_ID": act.Decision,
-	})
+	}
+	if act.AgentOnly {
+		fields["RECORDED_BY"] = readiness.RecordedByAgent
+	}
+	a.Record(journal.CategoryReview, name, fmt.Sprintf("%s reviewed %s of agent %s (%s in %s): %s", by, cat, name, act.Tool, activity, verdict), fields)
 	fmt.Fprintf(a.Out, "agent %s: %s in activity %s reviewed: %s\n", name, act.Tool, activity, verdict)
 	if verdict == readiness.VerdictIncident && st.Mode == "bounded" {
 		return Demote(a, name, cat, by, fmt.Sprintf("review: %s in activity %s should not have run: %s", act.Tool, activity, reason))

@@ -60,12 +60,25 @@ else
 	skip "the agent runs in agent_t (SELinux is not enforcing)"
 fi
 check "journal: agent.start" eventually 10 journal_has t1 agent.start 'true'
+# What the Cockpit page goes by, in place of the agent's own word: systemd
+# for the agent's units, journald's own fields for its records (§10).
+check "systemd says the agent's socket unit is active (systemctl show, as the Cockpit page asks)" \
+	bash -c 'systemctl show -p Id -p ActiveState -p UnitFileState -- agent-openshell@t1.socket agent@t1.socket |
+		awk -v RS= "/(^|\n)Id=agent@t1[.]socket(\n|\$)/ && /(^|\n)ActiveState=active(\n|\$)/ { ok = 1 } END { exit !ok }"'
+check "the journal names the agent's unit among its records' units (journalctl -F)" \
+	eventually 10 bash -c 'journalctl --no-pager -F _SYSTEMD_UNIT | grep -qx agent@t1.service'
+check "the journal selects the agent's records by its unit, or root's (the Cockpit page's matches)" \
+	eventually 10 bash -c 'journalctl --no-pager -o json -n 50 AGENT_CONTRACT=1 _SYSTEMD_UNIT=agent@t1.service + AGENT_CONTRACT=1 _UID=0 |
+		jq -e "select(.AGENT_NAME == \"t1\" and .AGENT_EVENT == \"agent.start\" and ._SYSTEMD_UNIT == \"agent@t1.service\")" >/dev/null'
 
 section Sandbox
 pid=$(main_pid t1)
 # InaccessiblePaths= leaves the name and takes the access away.
 check "the agent cannot reach the gateway's control socket" not nsenter -t "$pid" -m \
 	curl -s --max-time 5 --unix-socket /run/mcp-gateway/control.sock -o /dev/null http://localhost/v1/whoami
+# OPA's socket is not masked: its mode and group keep the agent's user out.
+check "the agent's user cannot reach OPA's socket" not runuser -u agent-t1 -- \
+	curl -s --max-time 5 --unix-socket /run/mcp-gateway/opa.sock -o /dev/null http://opa/v1/data/mcp/agents
 check "the agent sees no agents' sockets" test -z "$(nsenter -t "$pid" -m ls -A /run/agents 2>/dev/null)"
 check "the agent cannot write /etc" not nsenter -t "$pid" -m -S "$(id -u agent-t1)" -G "$(id -g agent-t1)" touch /etc/custos-test
 for p in NoNewPrivileges=yes ProtectSystem=strict ProtectHome=yes PrivateTmp=yes; do
@@ -101,4 +114,14 @@ agent-admin create tf --from "$work/tf.yaml" >/dev/null
 systemctl start agent@tf.service
 check "a model elsewhere: agent-admin fence allows its address for the start" eventually 20 bash -c \
 	"systemctl show -p IPAddressAllow --value agent@tf.service | grep -qw '192.0.2.10'"
+# The next start sets the list anew: the earlier start's address goes.
+sed -i 's/192\.0\.2\.10/192.0.2.20/' "$work/tf.yaml"
+agent-admin edit tf --from "$work/tf.yaml" >/dev/null
+systemctl restart agent@tf.service
+check "another model endpoint: the next start allows its address, and no longer the earlier one" eventually 20 bash -c \
+	"a=\$(systemctl show -p IPAddressAllow --value agent@tf.service); grep -qw '192.0.2.20' <<<\"\$a\" && ! grep -qw '192.0.2.10' <<<\"\$a\""
 agent-admin delete tf >/dev/null 2>&1
+check "agent-admin edit refuses a name that has no agent, and makes none" bash -c \
+	"! agent-admin edit tf --from '$work/tf.yaml' 2>/dev/null && [ ! -e /etc/custos/agents/tf ]"
+check "agent-admin create refuses the name clients (agent-clients is the supervisors' group)" bash -c \
+	"sed 's/^name: tf/name: clients/' '$work/tf.yaml' >'$work/clients.yaml'; ! agent-admin create clients --from '$work/clients.yaml' 2>/dev/null && [ ! -e /etc/custos/agents/clients ]"

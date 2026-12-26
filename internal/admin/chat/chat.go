@@ -22,7 +22,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/sdrahn/custos/internal/admin"
 	"github.com/sdrahn/custos/internal/host"
@@ -102,10 +101,6 @@ type client struct {
 	http   *http.Client
 	// midLine: the agent's text left the cursor inside a line.
 	midLine bool
-	// lead: the blanks a line of the agent's text starts with, held back
-	// until its first visible character says whether the line could pass
-	// for a note (see text).
-	lead strings.Builder
 }
 
 // send posts one message of the thread and prints its answer as it
@@ -170,11 +165,10 @@ func (c *client) events(r io.Reader) (runErr error, err error) {
 			v, _ := e["value"].(map[string]any)
 			switch str(e, "name") {
 			case "agent.approval.pending":
-				line := fmt.Sprintf("[approval] waiting for approval %s of %s", str(v, "approval_id"), str(v, "tool"))
-				if u := str(v, "approval_url"); u != "" {
-					line += ": " + u
-				}
-				c.note("%s", line)
+				// Not the event's approval_url: where to decide is not for
+				// the agent's stream to say (security review 1.0, O4).
+				c.note("[approval] waiting for approval %s of %s: an approver decides it (Cockpit's Approvals tab, or mcp-gateway-admin approvals)",
+					str(v, "approval_id"), str(v, "tool"))
 			case "agent.approval.resolved":
 				c.note("[approval] %s of %s: %s", str(v, "approval_id"), str(v, "tool"), str(v, "outcome"))
 			case "agent.limit.exceeded":
@@ -202,23 +196,26 @@ func (c *client) note(format string, args ...any) {
 	fmt.Fprintf(c.out, "  "+format+"\n", args...)
 }
 
-// text prints a piece of the agent's text, escaped (see escape). A line
-// of it that starts with blanks and then "[" gets a backslash in front, so
-// that it cannot pass for one of the notes. The pieces of a stream split
-// lines anywhere: the blanks at the start of a line wait in c.lead for
-// the character after them.
+// textMark starts every line of the agent's text. The chat's own lines
+// (the notes, an error, the prompt) never start with it, and no line of
+// the agent's text starts without it: whatever the text is (blanks or
+// characters that show as nothing before a "[", a bracket of another
+// script), it cannot pass for a note (security review 1.0, O3).
+const textMark = "| "
+
+// text prints a piece of the agent's text, escaped (see escape), each
+// line after textMark. The pieces of a stream split lines anywhere:
+// c.midLine says whether the line has begun.
 func (c *client) text(d string) {
 	var b strings.Builder
 	for _, r := range d {
-		if !c.midLine && r != '\n' && (unicode.IsSpace(r) || unicode.Is(unicode.Cf, r)) {
-			c.lead.WriteRune(r)
-			continue
+		if !c.midLine {
+			if r == '\n' {
+				b.WriteString(strings.TrimRight(textMark, " "))
+			} else {
+				b.WriteString(textMark)
+			}
 		}
-		if !c.midLine && r == '[' && c.lead.Len() > 0 {
-			b.WriteByte('\\')
-		}
-		b.WriteString(escape(c.lead.String(), false))
-		c.lead.Reset()
 		b.WriteString(escape(string(r), false))
 		c.midLine = r != '\n'
 	}
@@ -226,11 +223,6 @@ func (c *client) text(d string) {
 }
 
 func (c *client) endLine() {
-	if c.lead.Len() > 0 {
-		fmt.Fprint(c.out, escape(c.lead.String(), false))
-		c.lead.Reset()
-		c.midLine = true
-	}
 	if c.midLine {
 		fmt.Fprintln(c.out)
 		c.midLine = false

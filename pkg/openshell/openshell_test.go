@@ -17,7 +17,9 @@ func TestEndpointOf(t *testing.T) {
 			t.Errorf("%s: %v %v, want %v", raw, got, err, want)
 		}
 	}
-	for _, raw := range []string{"", "gw.example.com", "https://gw.example.com:port/"} {
+	// A port 0 is none: a rule on it may be a rule on every port.
+	for _, raw := range []string{"", "gw.example.com", "https://gw.example.com:port/", "https://gw.example.com:0/mcp",
+		"https://gw.example.com:00/", "https://gw.example.com:65536/"} {
 		if _, err := EndpointOf(raw); err == nil {
 			t.Errorf("%q: no error", raw)
 		}

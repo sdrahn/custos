@@ -62,7 +62,7 @@ function envelopeSummary(env) {
     };
     parts.push(ws.length
         ? ws.map(w => dayText(w.days) + " " + w.from + "–" + w.to + " " + (w.tz || "UTC")).join("; ")
-        : "at any time (no window)");
+        : "never (no window)");
     const r = env && env.rate;
     if (r) parts.push("at most " + r.calls + " calls per tool per " + ((RATE_PERS.find(([p]) => p === r.per) || [])[1] || r.per));
     const rb = env && env.rollback;
@@ -178,7 +178,7 @@ function envelopeEditor(changed) {
     const update = () => {
         if (ed.yaml) return changed && changed();
         const { env, errs } = build();
-        note.textContent = rows.children.length ? "" : "No window: the category acts without asking at any time. Add a window to limit when.";
+        note.textContent = rows.children.length ? "" : "No window: the category never acts without asking, and agent-admin refuses the envelope. Add a window to say when it may.";
         healthRow.hidden = !rollbacks.find(r => r.c === "health_check_failed").box.checked;
         calls.disabled = per.disabled = !rateOn.checked;
         errors.replaceChildren(...errs.map(e => el("li", null, e)));

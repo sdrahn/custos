@@ -131,8 +131,9 @@ var help = sortedHelp([]helpGroup{
 		{"review NAME [CATEGORY]", []string{
 			"The autonomous actions of promoted categories still to be reviewed, as JSON.",
 		}},
-		{"review NAME CATEGORY ACTIVITY CALL ok|incident [--reason TEXT]", []string{
+		{"review NAME CATEGORY ACTIVITY CALL ok|incident [--reason TEXT] [--decision ID]", []string{
 			"An approver's verdict on one action. incident (it should not have run) demotes the category.",
+			"--decision names the call by the gateway's decision id, where several ran under one activity and call.",
 		}},
 		{"feedback NAME ACTIVITY [--hypothesis ID=confirmed|rejected|unsure…] [--plan useful|not_useful] [--executed] [--comment TEXT]", []string{
 			"Feedback on an activity's diagnosis report (CONTRACT.md §4a).",
@@ -143,8 +144,9 @@ var help = sortedHelp([]helpGroup{
 			"The learnings a learner proposed through the gateway's server knowledge, with their state, as JSON.",
 		}},
 		{"knowledge show ID", []string{"One learning, with the activities and feedback it rests on, as JSON."}},
-		{"knowledge approve ID [--reason TEXT]", []string{
+		{"knowledge approve ID [--reason TEXT] [--digest HEX]", []string{
 			"Let agents find the learning (knowledge__search) for 90 days. Approving it again renews them.",
+			"With --digest (the learning's digest as show gave it), only the text that was shown is approved.",
 		}},
 		{"knowledge reject ID --reason TEXT", []string{"Keep the learning from agents for good."}},
 		{"knowledge expire ID [--reason TEXT]", []string{"Take an approval back: agents no longer find the learning."}},
@@ -181,8 +183,11 @@ var help = sortedHelp([]helpGroup{
 	{"Run by systemd units, not by hand", []helpEntry{
 		{"trigger NAME_SCHEDULE", []string{"Start a schedule's activity (agent-schedule@.service)."}},
 		{"event NAME_EVENT_UNIT", []string{"Start an event's activity for a unit that failed (agent-event@.service)."}},
+		{"stopped", []string{
+			"Say whether the emergency stop is set, for the agents' units (ExecCondition=): exit status 0 when it is not, 1 when it is or the flag cannot be read.",
+		}},
 		{"fence NAME", []string{
-			"Let a systemd agent's unit reach its model endpoint, for this start (agent@.service); the unit denies every other address.",
+			"Let a systemd agent's unit reach its model endpoint, for this start and in place of an earlier start's addresses (agent@.service); the unit denies every other address.",
 		}},
 		{"evaluate", []string{
 			"The demotion evaluator: demote bounded categories whose override rate or rollback conditions say so (custos-demote.timer).",

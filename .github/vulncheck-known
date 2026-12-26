@@ -2,10 +2,3 @@
 # accepted for now, one ID per line; the workflow "Vulnerabilities"
 # fails on any other. Each entry says why it is here and when it goes.
 # docs/security-review-0.7.md, R2.
-
-# go.opentelemetry.io/otel/sdk v1.45.0, AttributeValueLengthLimit bypassed
-# with U+FFFD runes; fixed in v1.47.0, which needs Go 1.26 in go.mod (as
-# above). It comes with google.golang.org/adk; Custos configures no
-# OpenTelemetry itself (no exporter, no attribute limit). Goes with the
-# move to Go 1.26.
-GO-2026-6974

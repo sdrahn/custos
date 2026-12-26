@@ -286,31 +286,128 @@ async function listAgents() {
     }));
 }
 
-/* stoppedLifecycle is a stopped agent's backend, which it cannot tell
- * itself (§3a): an OpenShell agent's socket unit is enabled once it has
- * its sandbox (agent-admin set-credential). Needs no root. */
-async function stoppedLifecycle(name) {
-    const socket = "agent-openshell@" + name + ".socket";
-    try {
-        const state = (await cockpit.spawn(["systemctl", "show", "-p", "UnitFileState", "--value", socket], { err: "ignore" })).trim();
-        if (state === "enabled") return { kind: "openshell", service: "agent-openshell@" + name + ".service", socket };
-    } catch (ex) { /* systemd's answer is all there is */ }
-    return { kind: "systemd", service: "agent@" + name + ".service", socket: "agent@" + name + ".socket" };
+/* lifecycles are the agents' backends and units (§3a), from systemd
+ * alone: a.lifecycle is { kind, service, socket? }. An agent's own
+ * /v1/status names them too, but what the root bridge stops and starts
+ * is never taken from the agent (security review before 1.0, C1): the
+ * names are made from the agent's name, and systemd says which are its
+ * units. An OpenShell agent's socket unit is enabled once it has its
+ * sandbox (agent-admin set-credential), and listens while it runs; a
+ * systemd agent's socket listens, or, on a host that is not
+ * socket-activated (§3), only its service runs. An agent that answers
+ * with none of them active is another host's (kind "other"): the page
+ * does not know its units. Needs no root. */
+async function lifecycles(agents) {
+    const names = { openshell: n => "agent-openshell@" + n, systemd: n => "agent@" + n };
+    const units = new Map();
+    if (agents.length) {
+        try {
+            const out = await cockpit.spawn(["systemctl", "show", "-p", "Id", "-p", "ActiveState", "-p", "UnitFileState", "--",
+                ...agents.flatMap(a => [names.openshell(a.name) + ".socket", names.openshell(a.name) + ".service",
+                                        names.systemd(a.name) + ".socket", names.systemd(a.name) + ".service"])], { err: "ignore" });
+            for (const block of out.split(/\n\s*\n/)) {
+                const u = {};
+                for (const line of block.split("\n")) {
+                    const i = line.indexOf("=");
+                    if (i > 0) u[line.slice(0, i)] = line.slice(i + 1).trim();
+                }
+                if (u.Id) units.set(u.Id, u);
+            }
+        } catch (ex) { /* systemd's answer is all there is */ }
+    }
+    const up = unit => ["active", "activating", "reloading"].includes((units.get(unit) || {}).ActiveState);
+    for (const a of agents) {
+        const osh = names.openshell(a.name), sd = names.systemd(a.name);
+        if ((units.get(osh + ".socket") || {}).UnitFileState === "enabled" || up(osh + ".socket") || up(osh + ".service")) {
+            a.lifecycle = { kind: "openshell", service: osh + ".service", socket: osh + ".socket" };
+        } else if (up(sd + ".socket") || !a.status || units.size === 0) {
+            a.lifecycle = { kind: "systemd", service: sd + ".service", socket: sd + ".socket" };
+        } else if (up(sd + ".service")) {
+            a.lifecycle = { kind: "systemd", service: sd + ".service" };
+        } else {
+            a.lifecycle = { kind: "other" };
+        }
+    }
 }
 
 /* loadActivities reads every reachable agent's activities, each with its
- * agent's name. */
+ * agent's name: the name of the socket it was read from. */
 async function loadActivities(agents) {
     const lists = await Promise.all(agents.filter(a => a.status).map(async a => {
         try {
             const r = await agentApi(a.name).get("/v1/activities");
-            return (r.activities || []).map(x => Object.assign({ agent: a.name }, x));
+            // The agent is the one whose socket answered, whatever the
+            // activity says itself (security review before 1.0, C2).
+            return (r.activities || []).map(x => Object.assign({}, x, { agent: a.name }));
         } catch (ex) {
             a.error = describeAgentFailure(ex);
             return [];
         }
     }));
     return lists.flat();
+}
+
+/* Trusted records (CONTRACT.md §10): any local user can write a journal
+ * record with any AGENT_* field and identifier, but not journald's own
+ * fields. So a record is an agent's only from its unit (_SYSTEMD_UNIT
+ * agent@<name>.service), or from its OpenShell relay
+ * (agent-openshell@<name>.service, as root), and root's (agent-admin's:
+ * promotions, permissions, stops, feedback) only with _UID 0 and not
+ * from a relay; as readiness.ByAgent and ByRoot do. The knowledge
+ * server's are its account's. What is none of these is not shown
+ * (security review before 1.0, C3). */
+const AGENT_UNIT_RE = /^agent(-openshell)?@([a-z][a-z0-9-]{0,30}[a-z0-9])\.service$/;
+
+function byAgent(r) {
+    const name = r.AGENT_NAME;
+    if (!name || r.SYSLOG_IDENTIFIER !== "agent-" + name) return false;
+    if (r._SYSTEMD_UNIT === "agent@" + name + ".service") return true;
+    return r._SYSTEMD_UNIT === "agent-openshell@" + name + ".service" && r._UID === "0";
+}
+
+function byRoot(r) {
+    return r._UID === "0" && !String(r._COMM || "").startsWith("agent-openshell") &&
+        !String(r._SYSTEMD_UNIT || "").startsWith("agent-openshell@");
+}
+
+/* knowledgeUid is the uid of the knowledge server's account (§9a), which
+ * writes knowledge.proposed as itself (§10): its records are those with
+ * its identifier and this _UID. null on a host without the account.
+ * Asked for once. */
+let knowledgeAccount;
+
+function knowledgeUid() {
+    if (!knowledgeAccount) {
+        knowledgeAccount = native(cockpit.spawn(["id", "-u", "custos-knowledge"], { err: "ignore" }))
+            .then(out => /^[1-9][0-9]*$/.test(out.trim()) ? out.trim() : null, () => null);
+    }
+    return knowledgeAccount;
+}
+
+function byKnowledge(r, uid) {
+    return !!uid && r._UID === uid && r.SYSLOG_IDENTIFIER === "custos-knowledge";
+}
+
+/* agentRecordMatches are journalctl's matches for the agents' own records
+ * that also match base: one group per agent unit the journal has records
+ * of (journalctl -F, journald's own field), joined by "+". The journal
+ * selects them, so records written in an agent's name cannot use up a
+ * limit of lines; the reader still checks each record (byAgent). [] when
+ * the journal has none. The units are asked for once a minute. */
+const journalUnits = { at: 0, units: [] };
+
+async function agentRecordMatches(...base) {
+    if (Date.now() - journalUnits.at > 60000) {
+        const out = await cockpit.spawn(["journalctl", "--no-pager", "-F", "_SYSTEMD_UNIT"], { err: "message" });
+        journalUnits.units = out.split("\n").map(u => u.trim()).filter(u => AGENT_UNIT_RE.test(u)).sort();
+        journalUnits.at = Date.now();
+    }
+    const out = [];
+    for (const u of journalUnits.units) {
+        if (out.length) out.push("+");
+        out.push(...base, "_SYSTEMD_UNIT=" + u, ...(u.startsWith("agent-openshell@") ? ["_UID=0"] : []));
+    }
+    return out;
 }
 
 function describeAgentFailure(ex) {
@@ -352,6 +449,30 @@ function showRefreshError(msg) {
     renderErrors();
 }
 
+/* holdDecisions keeps the decision buttons in box from being pressed for
+ * a moment after the items there changed (one came, went or was drawn
+ * anew): what moved under the pointer just then is not what the person
+ * aimed at (security review before 1.0, C5). */
+const HOLD_MS = 500;
+const holds = new Map();
+
+function holdDecisions(box) {
+    const n = (holds.get(box) || 0) + 1;
+    holds.set(box, n);
+    for (const b of box.querySelectorAll(".actions button")) {
+        if (b.disabled) continue;
+        b.disabled = true;
+        b.dataset.held = "1";
+    }
+    setTimeout(() => {
+        if (holds.get(box) !== n) return; // held again since
+        for (const b of box.querySelectorAll("button[data-held]")) {
+            b.disabled = false;
+            delete b.dataset.held;
+        }
+    }, HOLD_MS);
+}
+
 /* setTabCount shows n after a tab's name; none for 0. */
 function setTabCount(tab, n) {
     const badge = document.querySelector("#tabs button[data-tab=" + tab + "] .count");
@@ -379,7 +500,7 @@ async function refreshState() {
         }
         agents.sort((x, y) => x.name.localeCompare(y.name));
     }
-    await Promise.all(agents.filter(a => a.stopped).map(async a => { a.lifecycle = await stoppedLifecycle(a.name); }));
+    await lifecycles(agents);
     state.agents = agents;
     state.posture = posture;
     state.credentials = credentials;
@@ -422,7 +543,8 @@ function admin(args, input) {
     });
 }
 
-/* systemctl runs systemctl through the root bridge. */
+/* systemctl runs systemctl through the root bridge. Units go after "--":
+ * a name is never read as an option. */
 function systemctl(...args) {
     return native(cockpit.spawn(["systemctl", ...args], { superuser: "require", err: "message" })).catch(ex => {
         throw new Error(ex && ex.problem === "access-denied"
